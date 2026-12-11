@@ -4,7 +4,7 @@ SwarmUI extension with a set of small helpers. Every one can be switched on and 
 
 ## Restart button
 
-A **↻** button between Generate's arrow button and Stop, the same size and colour as Stop. Generate gets narrower by that width and shows "Gene" over "rate".
+A **↻** button between Generate's arrow button and Stop, the same size and colour as Stop. Generate gets narrower by that width (less half a character, so "Gene" isn't cramped) and shows "Gene" over "rate".
 
 Click: stops the image being made (like Stop) and starts Generate Forever again. When nothing is running, it just starts Generate Forever.
 

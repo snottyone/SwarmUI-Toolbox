@@ -332,7 +332,8 @@ class ToolboxUI {
         }
         let stopWidth = stop.offsetWidth;
         button.style.width = `${stopWidth}px`;
-        gen.style.width = `${Math.max(this.genWidth - stopWidth, 20)}px`;
+        // owner 2026-12-11: "the generate button needs to be a tad broader" - 0.5rem more than the original width minus Stop's
+        gen.style.width = `calc(${Math.max(this.genWidth - stopWidth, 20)}px + 0.5rem)`;
         this.splitGenerateText();
     }
 
