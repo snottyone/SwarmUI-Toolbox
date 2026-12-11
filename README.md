@@ -50,6 +50,8 @@ The bar between the picture and the previews on its right can't be dragged. It s
 
 Both come from `colours.txt` in the extension folder: one main colour per line, `Name: combines with a, b, c.`.
 
+The switched-on names are in Swarm's suggestions when you type `<var:`.
+
 Same image seed, same picks. The prompt and the negative prompt get the same values. A `<setvar>` of the same name in the prompt wins.
 
 ## Edit autocomplete file

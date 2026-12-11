@@ -548,6 +548,51 @@ class ToolboxUI {
         };
     }
 
+    // ---------- Variable names in Swarm's suggestions ----------
+
+    /** Swarm suggests for <var: only the <setvar[...]> names in the prompt: the toolbox's switched-on variables are added to that list.
+     * Swarm has no hook for this, so its 'var' suggestion function is wrapped. */
+    hookVarSuggestions() {
+        if (typeof promptTabComplete == 'undefined' || !promptTabComplete.prefixes['var']) {
+            return;
+        }
+        let original = promptTabComplete.prefixes['var'].completer;
+        let ui = this;
+        let wrapped = function(prefix, prompt) {
+            let result = original(prefix, prompt);
+            let prefixLow = (prefix || '').toLowerCase();
+            let ours = ui.varNames().filter(n => n.toLowerCase().includes(prefixLow));
+            if (ours.length == 0) {
+                return result;
+            }
+            // Swarm's 'no setvar found' answer is help text (lines starting with a line break), not names
+            let names = result.filter(r => !`${r}`.startsWith('\n'));
+            return [...names, ...ours.filter(n => !names.includes(n))];
+        };
+        for (let entry of Object.values(promptTabComplete.prefixes)) {
+            if (entry.completer === original) {
+                entry.completer = wrapped;
+            }
+        }
+    }
+
+    /** Names of the toolbox variables that are switched on: the pairs, then c1 and c2. */
+    varNames() {
+        if (!this.settings) {
+            return [];
+        }
+        let names = [];
+        if (this.settings.pairs_on) {
+            for (let pair of this.settings.pairs) {
+                names.push(pair.name_a, pair.name_b);
+            }
+        }
+        if (this.settings.colours_on) {
+            names.push('c1', 'c2');
+        }
+        return names.filter(n => n);
+    }
+
     // ---------- Lock for the previews bar ----------
 
     /** Marks the bar as locked (the cursor no longer offers dragging). */
@@ -578,6 +623,7 @@ class ToolboxUI {
     start() {
         this.build();
         this.hookGenInput();
+        this.hookVarSuggestions();
         document.addEventListener('keydown', e => this.onEditKey(e), true);
         document.addEventListener('keydown', e => this.onKey(e), true);
         document.addEventListener('mousedown', e => this.onBarPress(e), true);
