@@ -1,0 +1,36 @@
+# Colours for <var:c1> and <var:c2>.
+# <var:c1> = a random main colour (the name before the colon), <var:c2> = a random one of its "combines with" colours.
+# One main colour per line: "Name: combines with a, b, c." - lines starting with # are ignored.
+# A part in brackets after the name, eg "(dark pink)", is left out (brackets mean weighting in prompts).
+# White and Black are written in the same form as the others: their "especially" colours.
+# Saved as text by the owner 2026-12-11 (A:\SwarmUI\notes\colour_combinations.txt).
+
+White: combines with blue, red, black.
+Beige: combines with blue, brown, emerald, black, red, white.
+Gray: combines with fuchsia, red, violet, pink, blue.
+Pink: combines with brown, white, mint green, olive, gray, turquoise, light blue.
+Fuchsia (dark pink): combines with gray, yellow-brown, lime, mint green, brown.
+Red: combines with yellow, white, fulvous, green, blue, black.
+Tomato-red: combines with cyan, mint green, sand, creamy-white, gray.
+Cherry-red: combines with azure, gray, light-orange, sandy, pale-yellow, beige.
+Raspberry-red: combines with white, black, damask rose.
+Brown: combines with bright-cyan, cream, pink, fawn, green, beige.
+Light-brown: combines with pale-yellow, cream-white, blue, green, purple, red.
+Dark-brown: combines with lime-yellow, cyan, mint green, purple-pink, lime.
+Reddish-brown: combines with pink, dark-brown, blue, green, purple.
+Orange: combines with cyan, blue, lilac, violet, white, black.
+Light-orange: combines with gray, brown, olive.
+Dark-orange: combines with pale-yellow, olive, brown, cherry.
+Yellow: combines with blue, lilac, light-cyan, violet, gray, black.
+Lemon-yellow: combines with cherry-red, brown, blue, gray.
+Pale-yellow: combines with fuchsia, gray, brown, yellowish brown, blue, purple.
+Golden yellow: combines with gray, brown, azure, red, black.
+Olive: combines with orange, light-brown, brown.
+Green: combines with golden-brown, orange, salad green, yellow, brown, gray, cream, black, creamy-white.
+Salad green: combines with brown, yellowish-brown, fawn, gray, dark-blue, red.
+Turquoise: combines with fuchsia, cherry-red, yellow, brown, cream, dark-violet.
+Cyan: combines with red, gray, brown, orange, pink, white, yellow.
+Dark-blue: combines with light-lilac, cyan, yellowish-green, brown, gray, pale-yellow, orange, green, red, white.
+Lilac: combines with orange, pink, dark-violet, olive, gray, yellow, white.
+Dark-violet: combines with golden-brown, pale-yellow, gray, turquoise, mint green, light-orange.
+Black: combines with orange, pink, salad green, white, red, mauvish, yellow.

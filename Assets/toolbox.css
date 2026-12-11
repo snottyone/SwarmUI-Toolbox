@@ -1,0 +1,122 @@
+/* Tools tab entry */
+.toolbox-tool {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+}
+.toolbox-hint {
+    opacity: 0.75;
+    font-size: 0.9em;
+}
+
+/* Restart button: between the arrow button and Stop, square corners on both sides, green symbol on Stop's colours */
+.toolbox-restart-button {
+    border-top-right-radius: 0 !important;
+    border-bottom-right-radius: 0 !important;
+    color: #2fbf4f !important;
+    font-size: 1.6rem;
+    line-height: 1;
+}
+#alt_generate_button {
+    line-height: 1.15;
+}
+
+/* Edit button in the negative box: bottom right of the prompt boxes (the negative box is the last one) */
+.toolbox-boxes {
+    position: relative;
+}
+.toolbox-edit-button {
+    position: absolute;
+    right: 0.25rem;
+    bottom: 0.25rem;
+    padding: 0 0.4rem;
+    min-width: 0;
+    line-height: 1.4;
+    font-size: 1rem;
+    z-index: 2;
+}
+#alt_negativeprompt_textbox.toolbox-has-edit-button {
+    padding-right: 2.2rem;
+}
+/* Edit mode: amber frame, amber button */
+#alt_negativeprompt_textbox.toolbox-editing {
+    outline: 2px solid #ffb000 !important;
+    outline-offset: 0;
+    border-color: #ffb000 !important;
+}
+.toolbox-edit-button-on {
+    background-color: #ffb000 !important;
+    color: #000 !important;
+}
+
+/* Locked previews bar: no drag cursor */
+.toolbox-bar-locked {
+    cursor: default !important;
+}
+
+/* Setup popup */
+.toolbox-modal-body .toolbox-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+.toolbox-sub {
+    margin-left: 1.8rem;
+}
+.toolbox-pairs {
+    width: 100%;
+    margin: 0.2rem 0 0.5rem 1.8rem;
+    max-width: calc(100% - 1.8rem);
+    border-collapse: separate;
+    border-spacing: 0.3rem;
+}
+.toolbox-pairs th {
+    font-weight: normal;
+    opacity: 0.75;
+    text-align: left;
+}
+.toolbox-pairs input.auto-text {
+    width: 100%;
+}
+.toolbox-pairs td:nth-child(1), .toolbox-pairs td:nth-child(3) {
+    width: 6rem;
+}
+.toolbox-pairs td:nth-child(5) {
+    width: 2rem;
+}
+
+/* Autocomplete editor: moved by its title bar, resized from its corner (both remembered) */
+.toolbox-movable-dialog {
+    position: fixed;
+    margin: 0;
+    max-width: none;
+    width: auto;
+}
+.toolbox-movable-content {
+    resize: both;
+    overflow: hidden;
+    min-width: 300px;
+    min-height: 200px;
+    max-width: 100vw;
+    max-height: 100vh;
+}
+.toolbox-drag {
+    cursor: move;
+    user-select: none;
+}
+.toolbox-movable-body {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    gap: 0.3rem;
+}
+.toolbox-ac-text {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    white-space: pre;
+    resize: none;
+}
