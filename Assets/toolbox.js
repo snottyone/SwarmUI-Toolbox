@@ -79,7 +79,7 @@ class ToolboxUI {
                 <div class="toolbox-sub">${row('toolbox_prompt_edit_copy', 'Edit starts with a copy of the prompt', 'Off: the edit box starts empty.')}</div>
                 ${row('toolbox_lock_bar_on', 'Lock the bar between the picture and the previews', 'The bar can\'t be dragged; its place stays as it is.')}
                 ${row('toolbox_delete_fallback_on', 'A picture stays chosen after deleting the top or bottom one', 'When Swarm can\'t move in the direction set in User Settings (Delete Image Behavior) because the deleted picture was the first or last, the picture on the other side is chosen. Arrow keys and image shifting are not changed.')}
-                ${row('toolbox_stop_restore_on', 'After Stop, the last chosen picture comes back', 'When Stop (Swarm\'s Stop, the e key or the restart button) ends an image that was showing in the centre, the picture chosen before it is shown and chosen again, instead of the half-done one.')}
+                ${row('toolbox_stop_restore_on', 'After Stop, the last chosen picture comes back', 'When Stop (Swarm\'s Stop, the e key or the restart button) ends an image that was showing in the centre, the picture chosen before it is shown and chosen again, instead of the half-done one. With no picture before it, the next image\'s first preview takes the centre.')}
                 ${row('toolbox_colours_on', 'Colours: &lt;var:c1&gt; a main colour, &lt;var:c2&gt; a colour that goes with it', 'Picked per image from the colour list (colours.txt in the extension folder).')}
                 ${row('toolbox_pairs_on', 'Pairs: two variables get the two texts in random order, per image', 'Eg &lt;var:L&gt; and &lt;var:R&gt;: one gets the first text, the other the second, or the other way round.')}
                 <table class="toolbox-pairs">
@@ -641,10 +641,14 @@ class ToolboxUI {
         let ui = this;
         /** The last real picture shown: {src, metadata, batchId}. */
         this.lastReal = null;
+        /** Batch id of a stopped image, while waiting for the next image's first preview (no picture to go back to). */
+        this.waitingAfter = null;
         let originalSet = setCurrentImage;
         setCurrentImage = function(src, metadata = '', batchId = '', ...rest) {
             if (ToolboxUI.isRealPicture(src)) {
                 ui.lastReal = { src: src, metadata: metadata, batchId: batchId };
+                // a real picture in the centre (picked by you, or a finished one) ends the wait for the next image
+                ui.waitingAfter = null;
             }
             return originalSet(src, metadata, batchId, ...rest);
         };
@@ -654,7 +658,25 @@ class ToolboxUI {
             let stoppedBatch = (current && !ToolboxUI.isRealPicture(currentImgSrc)) ? current.dataset.batch_id : null;
             let result = originalInterrupt.apply(this, args);
             if (stoppedBatch && ui.settings && ui.settings.stop_restore) {
-                ui.watchStopped(stoppedBatch);
+                if (ui.lastReal) {
+                    ui.watchStopped(stoppedBatch);
+                }
+                else {
+                    // owner 2026-12-12: no picture to go back to - "wait and switch to next preview when that comes"
+                    ui.waitingAfter = stoppedBatch;
+                }
+            }
+            return result;
+        };
+        // Swarm puts every preview of an image being made into its column block through setImageFor
+        let originalSetImageFor = mainGenHandler.setImageFor;
+        mainGenHandler.setImageFor = function(imgHolder, src) {
+            let result = originalSetImageFor.apply(this, [imgHolder, src]);
+            let batchId = imgHolder && imgHolder.div ? imgHolder.div.dataset.batch_id : null;
+            if (ui.waitingAfter && src && !src.startsWith('DOPLACEHOLDER') && batchId && batchId != ui.waitingAfter) {
+                ui.waitingAfter = null;
+                // with the centre on this image's batch, Swarm keeps updating it and puts the finished picture there
+                setCurrentImage(src, imgHolder.metadata, batchId, true);
             }
             return result;
         };

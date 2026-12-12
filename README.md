@@ -62,6 +62,8 @@ Swarm's Delete moves to the picture before or after the deleted one (User Settin
 
 When Stop ends an image whose half-done preview is in the centre, Swarm leaves that preview there, and nothing stays chosen in the column if it removes the stopped image. The toolbox shows and chooses the picture that was chosen before it. This works for Swarm's Stop, the e key and the restart button.
 
+With no picture chosen before it (eg the column was still empty), the toolbox waits for the next image's first preview and puts that in the centre; the finished picture then replaces it. Picking a picture yourself meanwhile ends the wait.
+
 ## Keyboard Shortcuts
 
 On the Generate page:
