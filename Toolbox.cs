@@ -280,6 +280,9 @@ public class ToolboxSettings
     /// <summary>After a delete at the top/bottom of the previews, where Swarm can't move in its set direction, the neighbour on the other side is chosen.</summary>
     public bool DeleteFallback = true;
 
+    /// <summary>After a Stop (Swarm's Stop, the e key, the restart button), the picture last chosen before the stopped one comes back.</summary>
+    public bool StopRestore = true;
+
     /// <summary>The left/right pairs are filled.</summary>
     public bool PairsOn = true;
 
@@ -345,6 +348,7 @@ public class ToolboxSettings
             PromptEditCopy = json.Value<bool?>("prompt_edit_copy") ?? false,
             LockPreviewsBar = json.Value<bool?>("lock_previews_bar") ?? true,
             DeleteFallback = json.Value<bool?>("delete_fallback") ?? true,
+            StopRestore = json.Value<bool?>("stop_restore") ?? true,
             PairsOn = json.Value<bool?>("pairs_on") ?? true,
             ColoursOn = json.Value<bool?>("colours_on") ?? true,
             Pairs = []
@@ -434,6 +438,7 @@ public class ToolboxSettings
             ["prompt_edit_copy"] = PromptEditCopy,
             ["lock_previews_bar"] = LockPreviewsBar,
             ["delete_fallback"] = DeleteFallback,
+            ["stop_restore"] = StopRestore,
             ["pairs_on"] = PairsOn,
             ["colours_on"] = ColoursOn,
             ["pairs"] = new JArray(Pairs.Select(p => new JObject() { ["name_a"] = p.NameA, ["text_a"] = p.TextA, ["name_b"] = p.NameB, ["text_b"] = p.TextB }))

@@ -58,6 +58,10 @@ The bar between the picture and the previews on its right can't be dragged. It s
 
 Swarm's Delete moves to the picture before or after the deleted one (User Settings > Delete Image Behavior). When the deleted picture was the first or last and Image Shifting Cycles is off, Swarm can't move and nothing stays chosen. The toolbox then chooses the picture on the other side. Arrow keys and image shifting are not changed.
 
+## After Stop, the last chosen picture comes back
+
+When Stop ends an image whose half-done preview is in the centre, Swarm leaves that preview there, and nothing stays chosen in the column if it removes the stopped image. The toolbox shows and chooses the picture that was chosen before it. This works for Swarm's Stop, the e key and the restart button.
+
 ## Keyboard Shortcuts
 
 On the Generate page:

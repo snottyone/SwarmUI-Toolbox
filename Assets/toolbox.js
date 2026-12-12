@@ -79,6 +79,7 @@ class ToolboxUI {
                 <div class="toolbox-sub">${row('toolbox_prompt_edit_copy', 'Edit starts with a copy of the prompt', 'Off: the edit box starts empty.')}</div>
                 ${row('toolbox_lock_bar_on', 'Lock the bar between the picture and the previews', 'The bar can\'t be dragged; its place stays as it is.')}
                 ${row('toolbox_delete_fallback_on', 'A picture stays chosen after deleting the top or bottom one', 'When Swarm can\'t move in the direction set in User Settings (Delete Image Behavior) because the deleted picture was the first or last, the picture on the other side is chosen. Arrow keys and image shifting are not changed.')}
+                ${row('toolbox_stop_restore_on', 'After Stop, the last chosen picture comes back', 'When Stop (Swarm\'s Stop, the e key or the restart button) ends an image that was showing in the centre, the picture chosen before it is shown and chosen again, instead of the half-done one.')}
                 ${row('toolbox_colours_on', 'Colours: &lt;var:c1&gt; a main colour, &lt;var:c2&gt; a colour that goes with it', 'Picked per image from the colour list (colours.txt in the extension folder).')}
                 ${row('toolbox_pairs_on', 'Pairs: two variables get the two texts in random order, per image', 'Eg &lt;var:L&gt; and &lt;var:R&gt;: one gets the first text, the other the second, or the other way round.')}
                 <table class="toolbox-pairs">
@@ -133,6 +134,7 @@ class ToolboxUI {
             getRequiredElementById('toolbox_prompt_edit_copy').checked = s.prompt_edit_copy;
             getRequiredElementById('toolbox_lock_bar_on').checked = s.lock_previews_bar;
             getRequiredElementById('toolbox_delete_fallback_on').checked = s.delete_fallback;
+            getRequiredElementById('toolbox_stop_restore_on').checked = s.stop_restore;
             getRequiredElementById('toolbox_colours_on').checked = s.colours_on;
             getRequiredElementById('toolbox_pairs_on').checked = s.pairs_on;
             getRequiredElementById('toolbox_pairs_body').innerHTML = '';
@@ -161,6 +163,7 @@ class ToolboxUI {
             prompt_edit_copy: getRequiredElementById('toolbox_prompt_edit_copy').checked,
             lock_previews_bar: getRequiredElementById('toolbox_lock_bar_on').checked,
             delete_fallback: getRequiredElementById('toolbox_delete_fallback_on').checked,
+            stop_restore: getRequiredElementById('toolbox_stop_restore_on').checked,
             colours_on: getRequiredElementById('toolbox_colours_on').checked,
             pairs_on: getRequiredElementById('toolbox_pairs_on').checked,
             pairs: pairs
@@ -603,6 +606,7 @@ class ToolboxUI {
             for (let def of list) {
                 if (def.label == 'Delete' && typeof def.onclick == 'function') {
                     let onclick = def.onclick;
+                    let deletedSrc = args[1];
                     def.onclick = function(...clickArgs) {
                         inDelete = true;
                         try {
@@ -610,12 +614,83 @@ class ToolboxUI {
                         }
                         finally {
                             inDelete = false;
+                            // a deleted picture can't come back after a Stop
+                            if (ui.lastReal && ui.lastReal.src == deletedSrc) {
+                                ui.lastReal = null;
+                            }
                         }
                     };
                 }
             }
             return list;
         };
+    }
+
+    // ---------- After Stop, the last chosen picture comes back ----------
+
+    /** A picture that is a real file (not a live preview of an image being made, not a placeholder). */
+    static isRealPicture(src) {
+        return !!src && !src.startsWith('data:') && !src.startsWith('DOPLACEHOLDER');
+    }
+
+    /** Swarm's Stop leaves the half-done preview in the centre, and nothing chosen in the column when it removes the stopped image there.
+     * The toolbox remembers the last real picture shown (setCurrentImage wrapped) and, after a Stop that ended the image shown in the
+     * centre, shows and chooses that picture again (mainGenHandler.doInterrupt wrapped: Swarm's Stop, the e key and the restart button
+     * all go through it). Swarm has no hook for either. */
+    hookStopRestore() {
+        let ui = this;
+        /** The last real picture shown: {src, metadata, batchId}. */
+        this.lastReal = null;
+        let originalSet = setCurrentImage;
+        setCurrentImage = function(src, metadata = '', batchId = '', ...rest) {
+            if (ToolboxUI.isRealPicture(src)) {
+                ui.lastReal = { src: src, metadata: metadata, batchId: batchId };
+            }
+            return originalSet(src, metadata, batchId, ...rest);
+        };
+        let originalInterrupt = mainGenHandler.doInterrupt;
+        mainGenHandler.doInterrupt = function(...args) {
+            let current = document.getElementById('current_image_img');
+            let stoppedBatch = (current && !ToolboxUI.isRealPicture(currentImgSrc)) ? current.dataset.batch_id : null;
+            let result = originalInterrupt.apply(this, args);
+            if (stoppedBatch && ui.settings && ui.settings.stop_restore) {
+                ui.watchStopped(stoppedBatch);
+            }
+            return result;
+        };
+    }
+
+    /** For 4 seconds after a Stop: while the centre shows the stopped image's preview (Swarm may still send one after the Stop), the last
+     * real picture is put back. A new image's preview, or a picture chosen meanwhile, is left alone. */
+    watchStopped(stoppedBatch) {
+        let until = Date.now() + 4000;
+        let check = () => {
+            let current = document.getElementById('current_image_img');
+            if (current && current.dataset.batch_id == stoppedBatch && !ToolboxUI.isRealPicture(currentImgSrc)) {
+                this.restoreLastReal();
+            }
+            if (Date.now() < until) {
+                setTimeout(check, 200);
+            }
+        };
+        check();
+    }
+
+    /** Chooses the last real picture again: by its block in the column when it is there (so the column shows it chosen), else shown directly. */
+    restoreLastReal() {
+        let last = this.lastReal;
+        if (!last) {
+            return;
+        }
+        let batch = document.getElementById('current_image_batch');
+        let block = batch ? [...batch.querySelectorAll('.image-block')].find(div => div.dataset.src == last.src) : null;
+        let img = block ? block.querySelector('.image-block-img-inner') : null;
+        if (img) {
+            img.click();
+        }
+        else {
+            setCurrentImage(last.src, last.metadata, last.batchId);
+        }
     }
 
     // ---------- Variable names in Swarm's suggestions ----------
@@ -695,6 +770,7 @@ class ToolboxUI {
         this.hookGenInput();
         this.hookVarSuggestions();
         this.hookDeleteFallback();
+        this.hookStopRestore();
         document.addEventListener('keydown', e => this.onEditKey(e), true);
         document.addEventListener('keydown', e => this.onKey(e), true);
         document.addEventListener('mousedown', e => this.onBarPress(e), true);
