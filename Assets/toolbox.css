@@ -39,6 +39,13 @@
 #alt_negativeprompt_textbox.toolbox-has-edit-button {
     padding-right: 2.2rem;
 }
+/* Copy-to-prompt button: left of the edit button, only in edit mode */
+.toolbox-copy-button {
+    right: 2.2rem;
+}
+#alt_negativeprompt_textbox.toolbox-has-edit-button.toolbox-editing {
+    padding-right: 4.2rem;
+}
 /* Edit mode: amber frame, amber button */
 #alt_negativeprompt_textbox.toolbox-editing {
     outline: 2px solid #ffb000 !important;

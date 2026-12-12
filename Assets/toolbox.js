@@ -442,6 +442,7 @@ class ToolboxUI {
             }
             if (button) {
                 button.remove();
+                document.getElementById('toolbox_copy_button')?.remove();
                 neg.classList.remove('toolbox-has-edit-button');
             }
             return;
@@ -467,7 +468,31 @@ class ToolboxUI {
             }
         });
         boxes.appendChild(button);
+        // owner 2026-12-12: "second button, an up arrow, copies to real prompt and closes" - only there in edit mode
+        let copy = document.createElement('button');
+        copy.id = 'toolbox_copy_button';
+        copy.className = 'basic-button toolbox-edit-button toolbox-copy-button';
+        copy.title = 'Put the edit text into the prompt box (replacing the prompt) and end edit mode';
+        copy.innerHTML = '&#x2191;';
+        copy.style.display = 'none';
+        copy.addEventListener('click', e => {
+            e.preventDefault();
+            this.copyToPrompt();
+        });
+        boxes.appendChild(copy);
         neg.classList.add('toolbox-has-edit-button');
+    }
+
+    /** The edit text replaces the prompt, then edit mode ends (the negative prompt comes back). */
+    copyToPrompt() {
+        if (!this.editing) {
+            return;
+        }
+        let prompt = getRequiredElementById('alt_prompt_textbox');
+        prompt.value = getRequiredElementById('alt_negativeprompt_textbox').value;
+        // lets Swarm take the new prompt (its parameter, its remembered value, the box size)
+        prompt.dispatchEvent(new Event('input'));
+        this.endEdit();
     }
 
     /** Starts edit mode: the negative prompt is kept aside (and in this browser's storage), the box starts empty or with the prompt. */
@@ -479,6 +504,7 @@ class ToolboxUI {
         neg.value = this.settings.prompt_edit_copy ? getRequiredElementById('alt_prompt_textbox').value : '';
         neg.classList.add('toolbox-editing');
         getRequiredElementById('toolbox_edit_button').classList.add('toolbox-edit-button-on');
+        getRequiredElementById('toolbox_copy_button').style.display = '';
         neg.focus();
     }
 
@@ -491,6 +517,10 @@ class ToolboxUI {
         let button = document.getElementById('toolbox_edit_button');
         if (button) {
             button.classList.remove('toolbox-edit-button-on');
+        }
+        let copy = document.getElementById('toolbox_copy_button');
+        if (copy) {
+            copy.style.display = 'none';
         }
         // lets Swarm store the negative prompt again (its parameter and its remembered value)
         neg.dispatchEvent(new Event('input'));

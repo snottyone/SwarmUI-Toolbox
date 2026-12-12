@@ -31,6 +31,7 @@ A **✎** button at the bottom right of the negative prompt box turns that box i
 - Your negative prompt is kept aside, and all images made meanwhile still use it.
 - The edit box starts empty. The Setup option "Edit starts with a copy of the prompt" fills it with the prompt instead.
 - **✎** again or **Ctrl+Enter** ends edit mode: the negative prompt comes back as it was, and the edit text is dropped (copy what you need first).
+- **↑** (left of ✎, only in edit mode) puts the edit text into the prompt box, replacing the prompt, and ends edit mode.
 - Plain Enter does nothing in edit mode, except picking a suggestion from Swarm's list.
 - A page reload during edit mode puts the negative prompt back too (it is kept in the browser while editing).
 
