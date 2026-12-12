@@ -54,6 +54,10 @@ Click: stops the current generation and starts Generate Forever again. When noth
 
 The bar between the picture and the previews on its right can't be dragged. It stays where it is. Its place is measured from the window's right edge, so a smaller or larger window changes the picture's width, not the previews'.
 
+## A picture stays chosen after a delete
+
+Swarm's Delete moves to the picture before or after the deleted one (User Settings > Delete Image Behavior). When the deleted picture was the first or last and Image Shifting Cycles is off, Swarm can't move and nothing stays chosen. The toolbox then chooses the picture on the other side. Arrow keys and image shifting are not changed.
+
 ## Keyboard Shortcuts
 
 On the Generate page:

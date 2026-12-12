@@ -78,6 +78,7 @@ class ToolboxUI {
                 ${row('toolbox_prompt_edit_on', '&#x270E; edit button in the negative prompt box', 'The negative box becomes an edit box; the button or Ctrl+Enter ends it and the negative prompt comes back. Images keep the negative prompt while you edit.')}
                 <div class="toolbox-sub">${row('toolbox_prompt_edit_copy', 'Edit starts with a copy of the prompt', 'Off: the edit box starts empty.')}</div>
                 ${row('toolbox_lock_bar_on', 'Lock the bar between the picture and the previews', 'The bar can\'t be dragged; its place stays as it is.')}
+                ${row('toolbox_delete_fallback_on', 'A picture stays chosen after deleting the top or bottom one', 'When Swarm can\'t move in the direction set in User Settings (Delete Image Behavior) because the deleted picture was the first or last, the picture on the other side is chosen. Arrow keys and image shifting are not changed.')}
                 ${row('toolbox_colours_on', 'Colours: &lt;var:c1&gt; a main colour, &lt;var:c2&gt; a colour that goes with it', 'Picked per image from the colour list (colours.txt in the extension folder).')}
                 ${row('toolbox_pairs_on', 'Pairs: two variables get the two texts in random order, per image', 'Eg &lt;var:L&gt; and &lt;var:R&gt;: one gets the first text, the other the second, or the other way round.')}
                 <table class="toolbox-pairs">
@@ -131,6 +132,7 @@ class ToolboxUI {
             getRequiredElementById('toolbox_prompt_edit_on').checked = s.prompt_edit;
             getRequiredElementById('toolbox_prompt_edit_copy').checked = s.prompt_edit_copy;
             getRequiredElementById('toolbox_lock_bar_on').checked = s.lock_previews_bar;
+            getRequiredElementById('toolbox_delete_fallback_on').checked = s.delete_fallback;
             getRequiredElementById('toolbox_colours_on').checked = s.colours_on;
             getRequiredElementById('toolbox_pairs_on').checked = s.pairs_on;
             getRequiredElementById('toolbox_pairs_body').innerHTML = '';
@@ -158,6 +160,7 @@ class ToolboxUI {
             prompt_edit: getRequiredElementById('toolbox_prompt_edit_on').checked,
             prompt_edit_copy: getRequiredElementById('toolbox_prompt_edit_copy').checked,
             lock_previews_bar: getRequiredElementById('toolbox_lock_bar_on').checked,
+            delete_fallback: getRequiredElementById('toolbox_delete_fallback_on').checked,
             colours_on: getRequiredElementById('toolbox_colours_on').checked,
             pairs_on: getRequiredElementById('toolbox_pairs_on').checked,
             pairs: pairs
@@ -578,6 +581,43 @@ class ToolboxUI {
         };
     }
 
+    // ---------- A picture stays chosen after a delete ----------
+
+    /** Swarm's Delete moves one picture in the set direction; at the first/last picture (image shifting cycles off) that fails and nothing
+     * stays chosen. While a Delete runs, a failed move is tried in the other direction. Swarm has no hook for this, so buttonsForImage
+     * (to know when a Delete runs) and shiftToNextImagePreview are wrapped. */
+    hookDeleteFallback() {
+        let ui = this;
+        let inDelete = false;
+        let originalShift = shiftToNextImagePreview;
+        shiftToNextImagePreview = function(next = true, expand = false, isArrows = false) {
+            let moved = originalShift(next, expand, isArrows);
+            if (!moved && inDelete && ui.settings && ui.settings.delete_fallback) {
+                moved = originalShift(!next, expand, isArrows);
+            }
+            return moved;
+        };
+        let originalButtons = buttonsForImage;
+        buttonsForImage = function(...args) {
+            let list = originalButtons(...args);
+            for (let def of list) {
+                if (def.label == 'Delete' && typeof def.onclick == 'function') {
+                    let onclick = def.onclick;
+                    def.onclick = function(...clickArgs) {
+                        inDelete = true;
+                        try {
+                            return onclick.apply(this, clickArgs);
+                        }
+                        finally {
+                            inDelete = false;
+                        }
+                    };
+                }
+            }
+            return list;
+        };
+    }
+
     // ---------- Variable names in Swarm's suggestions ----------
 
     /** Swarm suggests for <var: only the <setvar[...]> names in the prompt: the toolbox's switched-on variables are added to that list.
@@ -654,6 +694,7 @@ class ToolboxUI {
         this.build();
         this.hookGenInput();
         this.hookVarSuggestions();
+        this.hookDeleteFallback();
         document.addEventListener('keydown', e => this.onEditKey(e), true);
         document.addEventListener('keydown', e => this.onKey(e), true);
         document.addEventListener('mousedown', e => this.onBarPress(e), true);

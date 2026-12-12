@@ -11,7 +11,7 @@ using System.Text;
 namespace ToolboxExtension;
 
 /// <summary>Toolbox: a restart button (stop + Generate Forever), image keys, a prompt edit mode in the negative box, a lock for the
-/// previews bar, left/right pair variables, <var:c1>/<var:c2> colours and an autocomplete file editor. Setup: Tools tab > Toolbox.</summary>
+/// previews bar, a picture stays chosen after deleting the top/bottom one, left/right pair variables, <var:c1>/<var:c2> colours and an autocomplete file editor. Setup: Tools tab > Toolbox.</summary>
 public class Toolbox : Extension
 {
     /// <summary>Permission group.</summary>
@@ -277,6 +277,9 @@ public class ToolboxSettings
     /// <summary>The bar between the picture and the previews can't be moved.</summary>
     public bool LockPreviewsBar = true;
 
+    /// <summary>After a delete at the top/bottom of the previews, where Swarm can't move in its set direction, the neighbour on the other side is chosen.</summary>
+    public bool DeleteFallback = true;
+
     /// <summary>The left/right pairs are filled.</summary>
     public bool PairsOn = true;
 
@@ -341,6 +344,7 @@ public class ToolboxSettings
             PromptEdit = json.Value<bool?>("prompt_edit") ?? true,
             PromptEditCopy = json.Value<bool?>("prompt_edit_copy") ?? false,
             LockPreviewsBar = json.Value<bool?>("lock_previews_bar") ?? true,
+            DeleteFallback = json.Value<bool?>("delete_fallback") ?? true,
             PairsOn = json.Value<bool?>("pairs_on") ?? true,
             ColoursOn = json.Value<bool?>("colours_on") ?? true,
             Pairs = []
@@ -429,6 +433,7 @@ public class ToolboxSettings
             ["prompt_edit"] = PromptEdit,
             ["prompt_edit_copy"] = PromptEditCopy,
             ["lock_previews_bar"] = LockPreviewsBar,
+            ["delete_fallback"] = DeleteFallback,
             ["pairs_on"] = PairsOn,
             ["colours_on"] = ColoursOn,
             ["pairs"] = new JArray(Pairs.Select(p => new JObject() { ["name_a"] = p.NameA, ["text_a"] = p.TextA, ["name_b"] = p.NameB, ["text_b"] = p.TextB }))
