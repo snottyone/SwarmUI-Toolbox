@@ -2,28 +2,6 @@
 
 SwarmUI extension with a set of small helpers. Every one can be switched on and off in **Tools tab > Toolbox > Setup**.
 
-## Restart button
-
-A **↻** button between Generate's arrow button and Stop, the same size and colour as Stop. Generate gets narrower by that width (less half a character, so "Gene" isn't cramped) and shows "Gene" over "rate".
-
-Click: stops the image being made (like Stop) and starts Generate Forever again. When nothing is running, it just starts Generate Forever.
-
-## Keys
-
-On the Generate page and in the full view:
-
-| Key | Does |
-|---|---|
-| a / d | previous / next image |
-| s | star / unstar |
-| q | delete |
-| x x | delete (double tap within half a second) |
-| e | stop |
-
-Delete works like Swarm's own Delete button, with its "are you sure" question if that is on in your User Settings; Shift skips the question, as in Swarm.
-
-The keys don't work while you type in a field, with Ctrl/Alt held, or while another popup is open. They are **off** to start with: switch off the same keys of any other extension first, or both fire.
-
 ## Prompt edit mode in the negative box
 
 A **✎** button at the bottom right of the negative prompt box turns that box into an edit box. It gets an amber frame, and Swarm's syntax suggestions and completion work in it as in the prompt box. Use it to prepare changes to the prompt while Generate Forever runs, without touching the prompt.
@@ -61,7 +39,28 @@ Opens the autocomplete word list chosen in User Settings > AutoComplete > Source
 
 Settings are kept in `Data/Toolbox.json`.
 
-## Install
+## Restart button
+
+A **↻** button between Generate's arrow button and Stop.
+Click: stops the current generation and starts Generate Forever again. When nothing is running, it just starts Generate Forever.
+
+## Keyboard Shortcuts
+
+On the Generate page:
+
+| Key | Does |
+|---|---|
+| a / d | previous / next image |
+| s | star / unstar |
+| q | delete |
+| x x | delete (double tap within half a second) |
+| e | stop |
+
+Delete works like Swarm's own Delete button, with its "are you sure" question if that is on in your User Settings; Shift skips the question, as in Swarm.
+
+The keys don't work while you type in a field, with Ctrl/Alt held, or while another popup is open. They are **off** to start with: switch off the same keys of any other extension first, or both fire.
+
+## Installation
 
 Clone it into SwarmUI's extension folder:
 
