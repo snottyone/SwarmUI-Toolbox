@@ -636,13 +636,16 @@ class ToolboxUI {
     /** Swarm's Stop leaves the half-done preview in the centre, and nothing chosen in the column when it removes the stopped image there.
      * The toolbox remembers the last real picture shown (setCurrentImage wrapped) and, after a Stop that ended the image shown in the
      * centre, shows and chooses that picture again (mainGenHandler.doInterrupt wrapped: Swarm's Stop, the e key and the restart button
-     * all go through it). Swarm has no hook for either. */
+     * all go through it). Previews Swarm still sends for the stopped image after that are kept out of the centre, with no time limit
+     * (mainGenHandler.setCurrentImage wrapped). Swarm has no hook for any of it. */
     hookStopRestore() {
         let ui = this;
         /** The last real picture shown: {src, metadata, batchId}. */
         this.lastReal = null;
         /** Batch id of a stopped image, while waiting for the next image's first preview (no picture to go back to). */
         this.waitingAfter = null;
+        /** Batch ids of stopped images: their previews stay out of the centre. */
+        this.stoppedBatches = new Set();
         let originalSet = setCurrentImage;
         setCurrentImage = function(src, metadata = '', batchId = '', ...rest) {
             if (ToolboxUI.isRealPicture(src)) {
@@ -658,8 +661,10 @@ class ToolboxUI {
             let stoppedBatch = (current && !ToolboxUI.isRealPicture(currentImgSrc)) ? current.dataset.batch_id : null;
             let result = originalInterrupt.apply(this, args);
             if (stoppedBatch && ui.settings && ui.settings.stop_restore) {
+                // owner 2026-12-13: no time limit - previews Swarm still sends for a stopped image never take the centre again
+                ui.stoppedBatches.add(stoppedBatch);
                 if (ui.lastReal) {
-                    ui.watchStopped(stoppedBatch);
+                    ui.restoreLastReal();
                 }
                 else {
                     // owner 2026-12-12: no picture to go back to - "wait and switch to next preview when that comes"
@@ -667,6 +672,15 @@ class ToolboxUI {
                 }
             }
             return result;
+        };
+        // Swarm shows the previews of an image being made in the centre through mainGenHandler.setCurrentImage; a click on a column
+        // block and the arrow keys call setCurrentImage directly, so a stopped picture can still be looked at by choosing it
+        let originalHandlerSet = mainGenHandler.setCurrentImage;
+        mainGenHandler.setCurrentImage = function(src, metadata = '', batchId = '', ...rest) {
+            if (batchId && ui.stoppedBatches.has(batchId) && !ToolboxUI.isRealPicture(src)) {
+                return;
+            }
+            return originalHandlerSet.apply(this, [src, metadata, batchId, ...rest]);
         };
         // Swarm puts every preview of an image being made into its column block through setImageFor
         let originalSetImageFor = mainGenHandler.setImageFor;
@@ -680,22 +694,6 @@ class ToolboxUI {
             }
             return result;
         };
-    }
-
-    /** For 4 seconds after a Stop: while the centre shows the stopped image's preview (Swarm may still send one after the Stop), the last
-     * real picture is put back. A new image's preview, or a picture chosen meanwhile, is left alone. */
-    watchStopped(stoppedBatch) {
-        let until = Date.now() + 4000;
-        let check = () => {
-            let current = document.getElementById('current_image_img');
-            if (current && current.dataset.batch_id == stoppedBatch && !ToolboxUI.isRealPicture(currentImgSrc)) {
-                this.restoreLastReal();
-            }
-            if (Date.now() < until) {
-                setTimeout(check, 200);
-            }
-        };
-        check();
     }
 
     /** Chooses the last real picture again: by its block in the column when it is there (so the column shows it chosen), else shown directly. */
