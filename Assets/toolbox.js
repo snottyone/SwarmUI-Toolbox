@@ -1,5 +1,5 @@
 /** Toolbox: restart button (stop + Generate Forever), image keys, prompt edit mode in the negative box, lock for the previews bar,
- * left/right pair and colour variables (filled on the server), autocomplete file editor. Setup: Tools tab > Toolbox. */
+ * left/right pair and colour variables (filled on the server), autocomplete file editor, pic box. Own bottom tab "Toolbox" with the Setup button. */
 class ToolboxUI {
     constructor() {
         /** Setup from the server. Every feature waits until it is loaded. */
@@ -48,17 +48,61 @@ class ToolboxUI {
 
     // ---------- Tools tab entry and popups ----------
 
-    /** Adds the Tools tab entry and the two popups. */
+    /** Adds the Toolbox bottom tab (built like LLM Enhancer's), its Setup button and the two popups. */
     build() {
-        let tool = registerNewTool('toolbox', 'Toolbox');
-        tool.innerHTML = `
+        let nav = getRequiredElementById('bottombartabcollection');
+        let content = getRequiredElementById('t2i_bottom_bar_content');
+        let li = document.createElement('li');
+        li.className = 'nav-item';
+        li.setAttribute('role', 'presentation');
+        li.innerHTML = `<a class="nav-link translate" data-bs-toggle="tab" href="#toolbox_tab" id="toolbox_tab_button" aria-selected="false" tabindex="-1" role="tab">Toolbox</a>`;
+        nav.appendChild(li);
+        let pane = document.createElement('div');
+        pane.className = 'tab-pane genpage-bottom-tab';
+        pane.id = 'toolbox_tab';
+        pane.setAttribute('role', 'tabpanel');
+        pane.innerHTML = `
 <div class="toolbox-tool">
     <button class="basic-button" id="toolbox_setup_button">Setup</button>
-    <button class="basic-button" id="toolbox_autocomplete_button">Edit autocomplete file</button>
 </div>`;
+        content.appendChild(pane);
+        let navLink = li.querySelector('a');
+        if (typeof genTabLayout !== 'undefined' && genTabLayout) {
+            let tab = new MovableGenTab(navLink, genTabLayout);
+            genTabLayout.managedTabs.push(tab);
+            if (genTabLayout.managedTabContainers.length > 0) {
+                tab.contentElem.style.height = '100%';
+                tab.contentElem.style.width = '100%';
+                if (!genTabLayout.managedTabContainers.includes(tab.contentElem.parentElement)) {
+                    genTabLayout.managedTabContainers.push(tab.contentElem.parentElement);
+                }
+                tab.update();
+                tab.navElem.addEventListener('click', () => browserUtil.makeVisible(tab.contentElem));
+                genTabLayout.reapplyPositions();
+            }
+        }
         document.body.insertAdjacentHTML('beforeend', this.setupModalHtml() + this.autocompleteModalHtml());
+        for (let tabButton of document.querySelectorAll('#toolbox_setup_modal .toolbox-setup-tab')) {
+            tabButton.addEventListener('click', e => {
+                e.preventDefault();
+                this.showSetupTab(tabButton.dataset.page);
+            });
+        }
+        this.showSetupTab('generate');
         getRequiredElementById('toolbox_setup_button').addEventListener('click', () => this.openSetup());
-        getRequiredElementById('toolbox_autocomplete_button').addEventListener('click', () => this.openAutocomplete());
+        // Two Swarm popups can't be open at once (the first keeps the keyboard), so Setup steps aside while the editor is open
+        // and comes back as it was left (typed changes kept, nothing saved) when the editor closes.
+        getRequiredElementById('toolbox_autocomplete_button').addEventListener('click', () => {
+            this.setupAside = true;
+            $('#toolbox_setup_modal').modal('hide');
+            this.openAutocomplete();
+        });
+        $('#toolbox_ac_modal').on('hidden.bs.modal', () => {
+            if (this.setupAside) {
+                this.setupAside = false;
+                $('#toolbox_setup_modal').modal('show');
+            }
+        });
         getRequiredElementById('toolbox_setup_save').addEventListener('click', () => this.saveSetup());
         getRequiredElementById('toolbox_setup_cancel').addEventListener('click', () => $('#toolbox_setup_modal').modal('hide'));
         getRequiredElementById('toolbox_pair_add').addEventListener('click', () => this.addPairRow({ name_a: '', text_a: '', name_b: '', text_b: '' }));
@@ -69,19 +113,37 @@ class ToolboxUI {
         this.hookMovableBox('toolbox_ac_modal', 'toolbox_ac_box');
     }
 
+    /** Shows one page of the Setup popup. */
+    showSetupTab(page) {
+        for (let tabButton of document.querySelectorAll('#toolbox_setup_modal .toolbox-setup-tab')) {
+            tabButton.classList.toggle('active', tabButton.dataset.page == page);
+        }
+        for (let pageDiv of document.querySelectorAll('#toolbox_setup_modal .toolbox-setup-page')) {
+            pageDiv.style.display = pageDiv.dataset.page == page ? '' : 'none';
+        }
+    }
+
     /** Markup of the Setup popup (Swarm's modal markup). */
     setupModalHtml() {
         let row = (id, label, title) => `<div class="toolbox-row" title="${ToolboxUI.esc(title)}"><input type="checkbox" id="${id}"><label for="${id}">${label}</label></div>`;
         return `<div class="modal" tabindex="-1" role="dialog" id="toolbox_setup_modal"><div class="modal-dialog modal-lg" role="document"><div class="modal-content">
-            <div class="modal-header"><h5 class="modal-title">Toolbox Setup</h5></div>
+            <div class="modal-header toolbox-setup-header"><h5 class="modal-title">Toolbox Setup</h5><button class="basic-button toolbox-ac-big" id="toolbox_autocomplete_button">Edit autocomplete file</button></div>
+            <ul class="nav nav-tabs toolbox-setup-tabs">
+                <li class="nav-item"><a class="nav-link toolbox-setup-tab" data-page="generate" href="#">Generate</a></li>
+                <li class="nav-item"><a class="nav-link toolbox-setup-tab" data-page="prompt" href="#">Prompt</a></li>
+                <li class="nav-item"><a class="nav-link toolbox-setup-tab" data-page="picbox" href="#">Pic Box</a></li>
+            </ul>
             <div class="modal-body toolbox-modal-body">
+                <div class="toolbox-setup-page" data-page="generate">
                 ${row('toolbox_restart_button_on', '&#x21BB; button between Generate and Stop', 'Stops the image being made and starts Generate Forever again. Nothing running: starts Generate Forever.')}
                 ${row('toolbox_keys_on', 'Keys: a / d previous / next image, s star, q delete, x delete (double tap), e stop', 'Not while typing in a field or with Ctrl/Alt held. Switch off the same keys of other extensions, or both fire.')}
+                ${row('toolbox_stop_restore_on', 'After Stop, the last chosen picture comes back', 'When Stop (Swarm\'s Stop, the e key or the restart button) ends an image that was showing in the centre, the picture chosen before it is shown and chosen again, instead of the half-done one. With no picture before it, the next image\'s first preview takes the centre.')}
+                ${row('toolbox_delete_fallback_on', 'A picture stays chosen after deleting the top or bottom one', 'When Swarm can\'t move in the direction set in User Settings (Delete Image Behavior) because the deleted picture was the first or last, the picture on the other side is chosen. Arrow keys and image shifting are not changed.')}
+                ${row('toolbox_lock_bar_on', 'Lock the bar between the picture and the previews', 'The bar can\'t be dragged; its place stays as it is.')}
+                </div>
+                <div class="toolbox-setup-page" data-page="prompt">
                 ${row('toolbox_prompt_edit_on', '&#x270E; edit button in the negative prompt box', 'The negative box becomes an edit box; the button or Ctrl+Enter ends it and the negative prompt comes back. Images keep the negative prompt while you edit.')}
                 <div class="toolbox-sub">${row('toolbox_prompt_edit_copy', 'Edit starts with a copy of the prompt', 'Off: the edit box starts empty.')}</div>
-                ${row('toolbox_lock_bar_on', 'Lock the bar between the picture and the previews', 'The bar can\'t be dragged; its place stays as it is.')}
-                ${row('toolbox_delete_fallback_on', 'A picture stays chosen after deleting the top or bottom one', 'When Swarm can\'t move in the direction set in User Settings (Delete Image Behavior) because the deleted picture was the first or last, the picture on the other side is chosen. Arrow keys and image shifting are not changed.')}
-                ${row('toolbox_stop_restore_on', 'After Stop, the last chosen picture comes back', 'When Stop (Swarm\'s Stop, the e key or the restart button) ends an image that was showing in the centre, the picture chosen before it is shown and chosen again, instead of the half-done one. With no picture before it, the next image\'s first preview takes the centre.')}
                 ${row('toolbox_colours_on', 'Colours: &lt;var:c1&gt; a main colour, &lt;var:c2&gt; a colour that goes with it', 'Picked per image from the colour list (colours.txt in the extension folder).')}
                 ${row('toolbox_pairs_on', 'Pairs: two variables get the two texts in random order, per image', 'Eg &lt;var:L&gt; and &lt;var:R&gt;: one gets the first text, the other the second, or the other way round.')}
                 <table class="toolbox-pairs">
@@ -89,6 +151,8 @@ class ToolboxUI {
                     <tbody id="toolbox_pairs_body"></tbody>
                 </table>
                 <button class="basic-button" id="toolbox_pair_add">Add pair</button>
+                </div>
+                <div class="toolbox-setup-page" data-page="picbox">
                 <h6 class="toolbox-section">Pic Box status labels</h6>
                 <table class="toolbox-pairs">
                     <thead><tr><th>Word</th><th>Colour</th><th></th></tr></thead>
@@ -97,11 +161,12 @@ class ToolboxUI {
                 <button class="basic-button" id="toolbox_label_add">Add label</button>
                 <h6 class="toolbox-section">Pic Box model nicknames</h6>
                 <div class="toolbox-hint">Model name as the Pic Box shows it now (without folder and .safetensors), and the short name to show instead.</div>
-                <table class="toolbox-pairs">
+                <table class="toolbox-pairs toolbox-nicks">
                     <thead><tr><th>Model</th><th>Nickname</th><th></th></tr></thead>
                     <tbody id="toolbox_nicks_body"></tbody>
                 </table>
                 <button class="basic-button" id="toolbox_nick_add">Add nickname</button>
+                </div>
             </div>
             <div class="modal-footer">
                 <span class="modal_error_bottom" id="toolbox_setup_error"></span>
@@ -236,7 +301,13 @@ class ToolboxUI {
             getRequiredElementById('toolbox_ac_error').textContent = '';
             this.placeMovableBox('toolbox_ac_modal', 'toolbox_ac_box');
             $('#toolbox_ac_modal').modal('show');
-        }, 0, e => showError(e));
+        }, 0, e => {
+            showError(e);
+            if (this.setupAside) {
+                this.setupAside = false;
+                $('#toolbox_setup_modal').modal('show');
+            }
+        });
     }
 
     /** Saves the autocomplete file, then refreshes Swarm's parameter values (which reloads the word list). */

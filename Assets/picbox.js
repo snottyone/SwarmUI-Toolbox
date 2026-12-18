@@ -36,7 +36,7 @@ class PicBoxUI {
 
     /** Builds the pic box inside the Toolbox entry of the Tools tab; the Toolbox's own buttons go to the end of its bar. */
     build() {
-        this.tool = getRequiredElementById('tool_toolbox');
+        this.tool = getRequiredElementById('toolbox_tab');
         let toolboxButtons = this.tool.querySelector('.toolbox-tool');
         this.tool.classList.add('picbox-tool');
         this.tool.insertAdjacentHTML('beforeend', `
@@ -75,9 +75,8 @@ class PicBoxUI {
             });
         }
         getRequiredElementById('picbox_reload').addEventListener('click', () => this.load());
-        let selector = getRequiredElementById('tool_selector');
-        selector.addEventListener('change', () => {
-            if (selector.value == 'toolbox' && !this.loaded) {
+        getRequiredElementById('toolbox_tab_button').addEventListener('click', () => {
+            if (!this.loaded) {
                 this.load();
             }
         });
@@ -679,7 +678,7 @@ class PicBoxUI {
     start() {
         this.build();
         sessionReadyCallbacks.push(() => {
-            if (getRequiredElementById('tool_selector').value == 'toolbox') {
+            if (getRequiredElementById('toolbox_tab').classList.contains('active')) {
                 this.load();
             }
         });

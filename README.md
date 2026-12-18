@@ -1,6 +1,6 @@
 # Toolbox
 
-SwarmUI extension with a set of small helpers. Every one can be switched on and off in **Tools tab > Toolbox > Setup**.
+SwarmUI extension with a set of small helpers. Every one can be switched on and off in **Toolbox tab > Setup** (a bottom tab of its own, next to the others). Setup has three tabs: Generate, Prompt, Pic Box.
 
 ## Prompt edit mode in the negative box
 
@@ -41,7 +41,7 @@ Same image seed, same picks. The prompt and the negative prompt get the same val
 
 ## Edit autocomplete file
 
-Opens the autocomplete word list chosen in User Settings > AutoComplete > Source in a popup. The popup is moved by its title bar and resized from its corner, and remembers both. Save writes the file and refreshes Swarm's parameter values, so the new words are can be used at once.
+The button sits in the title line of the Setup popup. It opens the autocomplete word list chosen in User Settings > AutoComplete > Source in a popup. The popup is moved by its title bar and resized from its corner, and remembers both. Save writes the file and refreshes Swarm's parameter values, so the new words are can be used at once.
 
 Settings are kept in `Data/Toolbox.json`.
 
@@ -82,7 +82,7 @@ The keys don't work while you type in a field, with Ctrl/Alt held, or while anot
 
 ## Pic Box
 
-Tools tab > Toolbox: a list of pictures you collect to do something with later. Each Swarm has its own list (`Data/Toolbox_PicBox.json`), kept across restarts.
+Toolbox tab: a list of pictures you collect to do something with later. Each Swarm has its own list (`Data/Toolbox_PicBox.json`), kept across restarts.
 
 - Pictures come in by pasting their full paths (one per line) into the paste field, or from another program through the Swarm API call `PicBoxAdd`. A path already in the list isn't added twice; what couldn't be added is shown.
 - Each row: tick box, thumbnail (click = Swarm's full view), status label, note, the PC the picture is on, picture date and model, date added, Use as init, Info (the picture's Swarm data under the row).

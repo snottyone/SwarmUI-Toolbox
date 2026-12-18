@@ -217,3 +217,11 @@
 .picbox-p-prompt { margin: 0.2rem 0; overflow-wrap: anywhere; }
 .picbox-card-text { overflow-y: auto; font-size: 0.85em; }
 .picbox-card-text .picbox-p-lines > div { line-height: 1.35; }
+.toolbox-setup-header { justify-content: flex-start; gap: 1.5rem; }
+.toolbox-ac-big { font-size: 1rem; padding: 0.3rem 0.9rem; }
+.toolbox-setup-tabs { padding: 0 1rem; }
+.toolbox-setup-tabs .nav-link { cursor: pointer; }
+.toolbox-pairs.toolbox-nicks td:nth-child(1) { width: 70%; }
+.toolbox-pairs.toolbox-nicks td:nth-child(2) { width: auto; }
+.toolbox-pairs.toolbox-nicks td:nth-child(3) { width: 2rem; }
+#toolbox_tab { height: 100%; }
