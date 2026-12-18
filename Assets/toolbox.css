@@ -127,3 +127,75 @@
     white-space: pre;
     resize: none;
 }
+
+/* Pic Box (Tools tab) */
+.picbox-tool {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    --picbox-rh: 60px;
+}
+.picbox-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.3rem 0.6rem;
+}
+.picbox-paste { width: 20rem; }
+.picbox-find { width: 12rem; }
+.picbox-label { display: flex; align-items: center; gap: 0.4rem; margin: 0; }
+.picbox-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.picbox-chip {
+    padding: 0.1rem 0.6rem;
+    border-radius: 4px;
+    border: 1px solid var(--light-border, #444);
+    cursor: pointer;
+    font-size: 0.9em;
+}
+.picbox-chip-on { outline: 2px solid var(--emphasis, #8a7ad8); }
+.picbox-list { flex: 1; min-height: 0; overflow: auto; }
+.picbox-row {
+    display: grid;
+    gap: 0.8rem;
+    align-items: center;
+    padding: 2px 0.6rem;
+    border-bottom: 1px solid var(--light-border, #2a2a2a);
+    width: max-content;
+}
+.picbox-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--background, #161616);
+    font-size: 0.9em;
+    opacity: 0.85;
+}
+.picbox-hcell { position: relative; cursor: pointer; user-select: none; padding: 2px 0; }
+.picbox-grip {
+    position: absolute;
+    right: -0.5rem;
+    top: 0;
+    bottom: 0;
+    width: 6px;
+    cursor: col-resize;
+    border-right: 1px solid var(--light-border, #555);
+}
+.picbox-grip:hover { border-right: 2px solid var(--emphasis, #8a7ad8); }
+.picbox-thumb {
+    width: calc(var(--picbox-rh) * 2.33);
+    height: var(--picbox-rh);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.picbox-thumb img { max-width: 100%; max-height: 100%; cursor: zoom-in; border-radius: 3px; }
+.picbox-missing { background: #3a1515; color: #ff8a8a; font-size: 0.8em; border-radius: 3px; }
+.picbox-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picbox-note { width: 100%; }
+.picbox-status { width: 100%; border-radius: 4px; }
+.picbox-cell .basic-button { padding: 0.1rem 0.5rem; margin-right: 0.3rem; }
+.picbox-inforow { border-bottom: 1px solid var(--light-border, #2a2a2a); }
+.picbox-info { grid-column: 2 / -1; white-space: pre-wrap; font-size: 0.85em; opacity: 0.75; padding-bottom: 4px; max-width: 90vw; }
+.picbox-empty { padding: 1rem; opacity: 0.7; }
+.toolbox-section { margin-top: 1rem; }

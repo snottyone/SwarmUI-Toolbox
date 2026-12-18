@@ -62,6 +62,8 @@ class ToolboxUI {
         getRequiredElementById('toolbox_setup_save').addEventListener('click', () => this.saveSetup());
         getRequiredElementById('toolbox_setup_cancel').addEventListener('click', () => $('#toolbox_setup_modal').modal('hide'));
         getRequiredElementById('toolbox_pair_add').addEventListener('click', () => this.addPairRow({ name_a: '', text_a: '', name_b: '', text_b: '' }));
+        getRequiredElementById('toolbox_label_add').addEventListener('click', () => this.addSimpleRow('toolbox_labels_body', { word: '', colour: '#555555' }, ['word', 'colour']));
+        getRequiredElementById('toolbox_nick_add').addEventListener('click', () => this.addSimpleRow('toolbox_nicks_body', { model: '', nick: '' }, ['model', 'nick']));
         getRequiredElementById('toolbox_ac_save').addEventListener('click', () => this.saveAutocomplete());
         getRequiredElementById('toolbox_ac_cancel').addEventListener('click', () => $('#toolbox_ac_modal').modal('hide'));
         this.hookMovableBox('toolbox_ac_modal', 'toolbox_ac_box');
@@ -87,6 +89,19 @@ class ToolboxUI {
                     <tbody id="toolbox_pairs_body"></tbody>
                 </table>
                 <button class="basic-button" id="toolbox_pair_add">Add pair</button>
+                <h6 class="toolbox-section">Pic Box status labels</h6>
+                <table class="toolbox-pairs">
+                    <thead><tr><th>Word</th><th>Colour</th><th></th></tr></thead>
+                    <tbody id="toolbox_labels_body"></tbody>
+                </table>
+                <button class="basic-button" id="toolbox_label_add">Add label</button>
+                <h6 class="toolbox-section">Pic Box model nicknames</h6>
+                <div class="toolbox-hint">Model name as the Pic Box shows it now (without folder and .safetensors), and the short name to show instead.</div>
+                <table class="toolbox-pairs">
+                    <thead><tr><th>Model</th><th>Nickname</th><th></th></tr></thead>
+                    <tbody id="toolbox_nicks_body"></tbody>
+                </table>
+                <button class="basic-button" id="toolbox_nick_add">Add nickname</button>
             </div>
             <div class="modal-footer">
                 <span class="modal_error_bottom" id="toolbox_setup_error"></span>
@@ -124,6 +139,30 @@ class ToolboxUI {
         getRequiredElementById('toolbox_pairs_body').appendChild(tr);
     }
 
+    /** One row of a two-field table (pic box labels: word + colour picker; nicknames: model + nick). */
+    addSimpleRow(bodyId, values, fields) {
+        let tr = document.createElement('tr');
+        tr.innerHTML = fields.map(f => f == 'colour'
+            ? `<td><input type="color" data-field="colour" value="${ToolboxUI.esc(values.colour)}"></td>`
+            : `<td><input type="text" class="auto-text" data-field="${f}" value="${ToolboxUI.esc(values[f])}" spellcheck="false"></td>`).join('')
+            + `<td><button class="basic-button toolbox-pair-remove" title="Remove this row">&times;</button></td>`;
+        tr.querySelector('.toolbox-pair-remove').addEventListener('click', () => tr.remove());
+        getRequiredElementById(bodyId).appendChild(tr);
+    }
+
+    /** The rows of a table as objects. */
+    readRows(bodyId) {
+        let rows = [];
+        for (let tr of getRequiredElementById(bodyId).querySelectorAll('tr')) {
+            let row = {};
+            for (let input of tr.querySelectorAll('input')) {
+                row[input.dataset.field] = input.value;
+            }
+            rows.push(row);
+        }
+        return rows;
+    }
+
     /** Opens the Setup popup with the current setup. */
     openSetup() {
         genericRequest('ToolboxGetSettings', {}, data => {
@@ -140,6 +179,14 @@ class ToolboxUI {
             getRequiredElementById('toolbox_pairs_body').innerHTML = '';
             for (let pair of s.pairs) {
                 this.addPairRow(pair);
+            }
+            getRequiredElementById('toolbox_labels_body').innerHTML = '';
+            for (let label of s.picbox_labels || []) {
+                this.addSimpleRow('toolbox_labels_body', label, ['word', 'colour']);
+            }
+            getRequiredElementById('toolbox_nicks_body').innerHTML = '';
+            for (let nick of s.model_nicks || []) {
+                this.addSimpleRow('toolbox_nicks_body', nick, ['model', 'nick']);
             }
             getRequiredElementById('toolbox_setup_error').textContent = '';
             $('#toolbox_setup_modal').modal('show');
@@ -166,7 +213,9 @@ class ToolboxUI {
             stop_restore: getRequiredElementById('toolbox_stop_restore_on').checked,
             colours_on: getRequiredElementById('toolbox_colours_on').checked,
             pairs_on: getRequiredElementById('toolbox_pairs_on').checked,
-            pairs: pairs
+            pairs: pairs,
+            picbox_labels: this.readRows('toolbox_labels_body'),
+            model_nicks: this.readRows('toolbox_nicks_body')
         };
         let error = getRequiredElementById('toolbox_setup_error');
         error.textContent = 'saving...';
@@ -270,6 +319,9 @@ class ToolboxUI {
             return;
         }
         this.settings = settings;
+        if (typeof picBoxUI != 'undefined' && picBoxUI.loaded) {
+            picBoxUI.render();
+        }
         this.applyRestartButton();
         this.applyPromptEdit();
         this.applyBarLock();

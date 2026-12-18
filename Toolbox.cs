@@ -57,6 +57,8 @@ public class Toolbox : Extension
         API.RegisterAPICall(ToolboxSaveSettings, true, PermSettings);
         API.RegisterAPICall(ToolboxGetAutocomplete, false, PermAutocomplete);
         API.RegisterAPICall(ToolboxSaveAutocomplete, true, PermAutocomplete);
+        PicBox.Register();
+        ScriptFiles.Add("Assets/picbox.js");
         LoadColours();
         HookVariables();
     }
@@ -259,6 +261,26 @@ public class VarPair
     public string TextB = "";
 }
 
+/// <summary>A pic box status label: its word and colour.</summary>
+public class PicBoxLabel
+{
+    /// <summary>The word shown, eg "to do".</summary>
+    public string Word = "";
+
+    /// <summary>Colour as #rrggbb.</summary>
+    public string Colour = "#555555";
+}
+
+/// <summary>A short name shown for a model in the pic box.</summary>
+public class ModelNick
+{
+    /// <summary>Model name as in the picture's data (without folder and .safetensors).</summary>
+    public string Model = "";
+
+    /// <summary>The short name.</summary>
+    public string Nick = "";
+}
+
 /// <summary>The Toolbox setup, in Data/Toolbox.json.</summary>
 public class ToolboxSettings
 {
@@ -291,6 +313,12 @@ public class ToolboxSettings
 
     /// <summary>The pairs.</summary>
     public List<VarPair> Pairs = [new VarPair() { NameA = "L", TextA = "on the left side", NameB = "R", TextB = "on the right side" }];
+
+    /// <summary>Pic box status labels (starting set, changed in Setup).</summary>
+    public List<PicBoxLabel> PicBoxLabels = [new() { Word = "to do", Colour = "#2f5f9e" }, new() { Word = "hard", Colour = "#9a6a1c" }, new() { Word = "done", Colour = "#3d7a2e" }];
+
+    /// <summary>Pic box model nicknames.</summary>
+    public List<ModelNick> ModelNicks = [];
 
     /// <summary>Path of the settings file.</summary>
     public static string FilePath => Utilities.CombinePathWithAbsolute(Program.DataDir, "Toolbox.json");
@@ -353,6 +381,14 @@ public class ToolboxSettings
             ColoursOn = json.Value<bool?>("colours_on") ?? true,
             Pairs = []
         };
+        if (json["picbox_labels"] is JArray labels)
+        {
+            result.PicBoxLabels = [.. labels.Select(l => new PicBoxLabel() { Word = $"{l["word"]}", Colour = $"{l["colour"]}" })];
+        }
+        if (json["model_nicks"] is JArray nicks)
+        {
+            result.ModelNicks = [.. nicks.Select(n => new ModelNick() { Model = $"{n["model"]}", Nick = $"{n["nick"]}" })];
+        }
         if (json["pairs"] is JArray pairs)
         {
             foreach (JToken pair in pairs)
@@ -382,11 +418,37 @@ public class ToolboxSettings
             pair.TextB = (pair.TextB ?? "").Trim();
         }
         Pairs = [.. Pairs.Where(p => p.NameA.Length + p.NameB.Length + p.TextA.Length + p.TextB.Length > 0)];
+        PicBoxLabels ??= [];
+        foreach (PicBoxLabel label in PicBoxLabels)
+        {
+            label.Word = (label.Word ?? "").Trim();
+            label.Colour = (label.Colour ?? "").Trim();
+        }
+        PicBoxLabels = [.. PicBoxLabels.Where(l => l.Word.Length > 0)];
+        ModelNicks ??= [];
+        foreach (ModelNick nick in ModelNicks)
+        {
+            nick.Model = (nick.Model ?? "").Trim();
+            nick.Nick = (nick.Nick ?? "").Trim();
+        }
+        ModelNicks = [.. ModelNicks.Where(n => n.Model.Length > 0 && n.Nick.Length > 0)];
     }
 
     /// <summary>Null when the pairs are usable, else what is wrong.</summary>
     public string Check()
     {
+        HashSet<string> words = [];
+        foreach (PicBoxLabel label in PicBoxLabels)
+        {
+            if (!words.Add(label.Word.ToLowerInvariant()))
+            {
+                return $"Toolbox: the status label '{label.Word}' is there twice.";
+            }
+            if (!System.Text.RegularExpressions.Regex.IsMatch(label.Colour, "^#[0-9a-fA-F]{6}$"))
+            {
+                return $"Toolbox: the colour of '{label.Word}' must look like #2f5f9e.";
+            }
+        }
         HashSet<string> names = [];
         foreach (VarPair pair in Pairs)
         {
@@ -441,7 +503,9 @@ public class ToolboxSettings
             ["stop_restore"] = StopRestore,
             ["pairs_on"] = PairsOn,
             ["colours_on"] = ColoursOn,
-            ["pairs"] = new JArray(Pairs.Select(p => new JObject() { ["name_a"] = p.NameA, ["text_a"] = p.TextA, ["name_b"] = p.NameB, ["text_b"] = p.TextB }))
+            ["pairs"] = new JArray(Pairs.Select(p => new JObject() { ["name_a"] = p.NameA, ["text_a"] = p.TextA, ["name_b"] = p.NameB, ["text_b"] = p.TextB })),
+            ["picbox_labels"] = new JArray(PicBoxLabels.Select(l => new JObject() { ["word"] = l.Word, ["colour"] = l.Colour })),
+            ["model_nicks"] = new JArray(ModelNicks.Select(n => new JObject() { ["model"] = n.Model, ["nick"] = n.Nick }))
         };
     }
 }

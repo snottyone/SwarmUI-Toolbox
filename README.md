@@ -80,6 +80,16 @@ Delete works like Swarm's own Delete button, with its "are you sure" question if
 
 The keys don't work while you type in a field, with Ctrl/Alt held, or while another popup is open. They are **off** to start with: switch off the same keys of any other extension first, or both fire.
 
+## Pic Box
+
+Tools tab > Pic Box: a list of pictures you collect to do something with later. Each Swarm has its own list (`Data/Toolbox_PicBox.json`), kept across restarts.
+
+- Pictures come in by pasting their full paths (one per line) into the paste field, or from another program through the Swarm API call `PicBoxAdd`. A path already in the list isn't added twice; what couldn't be added is shown.
+- Each row: tick box, thumbnail (click = Swarm's full view), status label, note, the PC the picture is on, picture date and model, date added, Use as init, Info (the picture's Swarm data under the row).
+- Columns: click a title to sort, drag a title to move the column, drag its right edge to change the width. Row height has its own slider. Layout and sort are kept.
+- Status labels (word and colour) and short names for models are set in the Toolbox Setup.
+- Remove ticked takes pictures out of the list; the files are not touched.
+
 ## Installation
 
 Clone it into SwarmUI's extension folder:

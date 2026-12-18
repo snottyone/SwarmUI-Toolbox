@@ -1,0 +1,536 @@
+/** Pic box: a list of pictures per Swarm (Tools tab > Pic Box), with thumbnails, status label, note, big view and use as init.
+ * Pictures come in from the ACDSee sender, or pasted paths (one per line) in the paste field. The list lives on the server
+ * (Data/Toolbox_PicBox.json), the labels and model nicknames in the Toolbox setup. */
+class PicBoxUI {
+    constructor() {
+        /** Items from the server. */
+        this.items = [];
+        /** Thumbnails already fetched: path -> data URL ('' = missing). */
+        this.thumbs = {};
+        /** Paths ticked. */
+        this.checked = new Set();
+        /** Paths with their info line open. */
+        this.open = new Set();
+        /** Status filter: null = all, '' = no label, else the word. */
+        this.filter = null;
+        /** Column layout: order, widths, row height, sort. */
+        this.layout = { order: ['status', 'note', 'origin', 'picture', 'added', 'actions'], widths: {}, row_height: 60, sort: 'added', sort_desc: true };
+        /** Column being dragged to a new place. */
+        this.dragCol = null;
+        /** Timer for saving the layout. */
+        this.layoutTimer = null;
+        this.loaded = false;
+    }
+
+    /** Column titles and default widths. */
+    static get COLUMNS() {
+        return {
+            status: { title: 'Status', width: 90 },
+            note: { title: 'Note', width: 300 },
+            origin: { title: 'From', width: 70 },
+            picture: { title: 'Picture', width: 200 },
+            added: { title: 'Added', width: 100 },
+            actions: { title: '', width: 130 }
+        };
+    }
+
+    /** Builds the Tools tab entry. */
+    build() {
+        this.tool = registerNewTool('picbox', 'Pic Box');
+        this.tool.classList.add('picbox-tool');
+        this.tool.innerHTML = `
+<div class="picbox-bar">
+    <button class="basic-button" id="picbox_remove" title="Take the ticked pictures out of the box (the files stay)">Remove ticked</button>
+    <input type="text" id="picbox_paste" class="picbox-paste" placeholder="Paste picture paths here (one per line)" spellcheck="false">
+    <label class="picbox-label">Row height <input type="range" id="picbox_rowheight" min="24" max="200" step="1"></label>
+    <input type="text" id="picbox_find" class="picbox-find" placeholder="Filter..." spellcheck="false">
+    <span id="picbox_chips" class="picbox-chips"></span>
+    <button class="basic-button" id="picbox_reload" title="Read the list again">&#x21BB;</button>
+</div>
+<div class="picbox-list" id="picbox_list"></div>`;
+        getRequiredElementById('picbox_remove').addEventListener('click', () => this.removeChecked());
+        getRequiredElementById('picbox_paste').addEventListener('paste', e => this.onPaste(e));
+        getRequiredElementById('picbox_rowheight').addEventListener('input', e => {
+            this.layout.row_height = parseInt(e.target.value);
+            this.applyRowHeight();
+            this.saveLayoutSoon();
+        });
+        getRequiredElementById('picbox_find').addEventListener('input', () => this.render());
+        getRequiredElementById('picbox_reload').addEventListener('click', () => this.load());
+        let selector = getRequiredElementById('tool_selector');
+        selector.addEventListener('change', () => {
+            if (selector.value == 'picbox' && !this.loaded) {
+                this.load();
+            }
+        });
+    }
+
+    /** Labels from the Toolbox setup. */
+    labels() {
+        return toolboxUI.settings?.picbox_labels || [];
+    }
+
+    /** Short model name from the setup, else the model name. */
+    nick(model) {
+        let found = (toolboxUI.settings?.model_nicks || []).find(n => n.model.toLowerCase() == `${model}`.toLowerCase());
+        return found ? found.nick : model;
+    }
+
+    /** Reads list and layout from the server. */
+    load() {
+        genericRequest('PicBoxList', {}, data => {
+            this.items = data.items;
+            if (data.layout && data.layout.order) {
+                this.layout = Object.assign(this.layout, data.layout);
+                for (let id of Object.keys(PicBoxUI.COLUMNS)) {
+                    if (!this.layout.order.includes(id)) {
+                        this.layout.order.push(id);
+                    }
+                }
+                this.layout.order = this.layout.order.filter(id => PicBoxUI.COLUMNS[id]);
+            }
+            getRequiredElementById('picbox_rowheight').value = this.layout.row_height;
+            this.loaded = true;
+            this.render();
+        });
+    }
+
+    /** Stores the layout on the server, a moment after the last change. */
+    saveLayoutSoon() {
+        clearTimeout(this.layoutTimer);
+        this.layoutTimer = setTimeout(() => genericRequest('PicBoxSaveLayout', { layout: this.layout }, () => {}), 800);
+    }
+
+    /** Width of a column. */
+    width(id) {
+        return this.layout.widths[id] || PicBoxUI.COLUMNS[id].width;
+    }
+
+    /** Grid columns: tick box, thumbnail, then the columns in their order. */
+    gridTemplate() {
+        return `24px calc(var(--picbox-rh) * 2.33) ` + this.layout.order.map(id => `${this.width(id)}px`).join(' ');
+    }
+
+    applyRowHeight() {
+        this.tool.style.setProperty('--picbox-rh', `${this.layout.row_height}px`);
+    }
+
+    applyWidths() {
+        let template = this.gridTemplate();
+        for (let row of this.tool.querySelectorAll('.picbox-row')) {
+            row.style.gridTemplateColumns = template;
+        }
+    }
+
+    /** Value an item is sorted by for a column. */
+    sortValue(item, id) {
+        if (id == 'status') {
+            let index = this.labels().findIndex(l => l.word == item.status);
+            return index < 0 ? 999 : index;
+        }
+        if (id == 'note') { return item.note.toLowerCase(); }
+        if (id == 'origin') { return item.origin.toLowerCase(); }
+        if (id == 'picture') { return `${item.date} ${this.nick(item.model)}`.toLowerCase(); }
+        return item.added;
+    }
+
+    /** The items shown: status filter, text filter, sort. */
+    shown() {
+        let find = getRequiredElementById('picbox_find').value.trim().toLowerCase();
+        let list = this.items.filter(item => {
+            if (this.filter !== null && item.status != this.filter) {
+                return false;
+            }
+            if (find && !`${item.note} ${item.path} ${this.nick(item.model)} ${item.model} ${item.status}`.toLowerCase().includes(find)) {
+                return false;
+            }
+            return true;
+        });
+        let id = this.layout.sort;
+        list.sort((a, b) => {
+            let x = this.sortValue(a, id), y = this.sortValue(b, id);
+            let result = x < y ? -1 : x > y ? 1 : 0;
+            return this.layout.sort_desc ? -result : result;
+        });
+        return list;
+    }
+
+    /** The filter chips: all, each label, no label, with counts. */
+    renderChips() {
+        let chips = getRequiredElementById('picbox_chips');
+        chips.innerHTML = '';
+        let add = (text, value, colour) => {
+            let chip = document.createElement('span');
+            chip.className = 'picbox-chip' + (this.filter === value ? ' picbox-chip-on' : '');
+            chip.textContent = text;
+            if (colour) {
+                chip.style.background = colour;
+                chip.style.color = PicBoxUI.textColour(colour);
+            }
+            chip.addEventListener('click', () => {
+                this.filter = value;
+                this.render();
+            });
+            chips.appendChild(chip);
+        };
+        add(`All ${this.items.length}`, null, null);
+        for (let label of this.labels()) {
+            add(`${label.word} ${this.items.filter(i => i.status == label.word).length}`, label.word, label.colour);
+        }
+        add(`no label ${this.items.filter(i => !i.status).length}`, '', null);
+    }
+
+    /** Black or white text, whichever reads on the colour. */
+    static textColour(hex) {
+        let n = parseInt(hex.slice(1), 16);
+        let lum = 0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255);
+        return lum > 150 ? '#000' : '#fff';
+    }
+
+    /** Draws header and rows. */
+    render() {
+        this.applyRowHeight();
+        this.renderChips();
+        let list = getRequiredElementById('picbox_list');
+        list.innerHTML = '';
+        let shown = this.shown();
+        list.appendChild(this.headerRow(shown));
+        for (let item of shown) {
+            let row = this.itemRow(item);
+            list.appendChild(row);
+            if (this.open.has(item.path)) {
+                list.appendChild(this.infoRow(item));
+            }
+        }
+        if (this.items.length == 0) {
+            let empty = document.createElement('div');
+            empty.className = 'picbox-empty';
+            empty.textContent = 'No pictures yet. Send them from ACDSee, or paste their paths in the field above.';
+            list.appendChild(empty);
+        }
+        this.applyWidths();
+    }
+
+    /** Header: tick-all box, then titles that sort on click, move by drag, and get wider/narrower at their right edge. */
+    headerRow(shown) {
+        let row = document.createElement('div');
+        row.className = 'picbox-row picbox-head';
+        let all = document.createElement('input');
+        all.type = 'checkbox';
+        all.title = 'Tick all shown';
+        all.checked = shown.length > 0 && shown.every(i => this.checked.has(i.path));
+        all.addEventListener('change', () => {
+            for (let item of shown) {
+                if (all.checked) { this.checked.add(item.path); } else { this.checked.delete(item.path); }
+            }
+            this.render();
+        });
+        row.appendChild(all);
+        row.appendChild(document.createElement('span'));
+        for (let id of this.layout.order) {
+            let cell = document.createElement('span');
+            cell.className = 'picbox-hcell';
+            cell.draggable = true;
+            let arrow = this.layout.sort == id ? (this.layout.sort_desc ? ' \u25BC' : ' \u25B2') : '';
+            cell.textContent = PicBoxUI.COLUMNS[id].title + arrow;
+            if (id != 'actions') {
+                cell.addEventListener('click', () => {
+                    if (this.layout.sort == id) {
+                        this.layout.sort_desc = !this.layout.sort_desc;
+                    }
+                    else {
+                        this.layout.sort = id;
+                        this.layout.sort_desc = id == 'added';
+                    }
+                    this.saveLayoutSoon();
+                    this.render();
+                });
+            }
+            cell.addEventListener('dragstart', e => {
+                this.dragCol = id;
+                e.dataTransfer.effectAllowed = 'move';
+            });
+            cell.addEventListener('dragover', e => e.preventDefault());
+            cell.addEventListener('drop', e => {
+                e.preventDefault();
+                if (!this.dragCol || this.dragCol == id) {
+                    return;
+                }
+                let order = this.layout.order.filter(c => c != this.dragCol);
+                order.splice(order.indexOf(id), 0, this.dragCol);
+                this.layout.order = order;
+                this.dragCol = null;
+                this.saveLayoutSoon();
+                this.render();
+            });
+            let grip = document.createElement('span');
+            grip.className = 'picbox-grip';
+            grip.addEventListener('click', e => e.stopPropagation());
+            grip.addEventListener('mousedown', e => {
+                e.preventDefault();
+                e.stopPropagation();
+                let x0 = e.clientX, w0 = this.width(id);
+                let move = ev => {
+                    this.layout.widths[id] = Math.max(30, w0 + ev.clientX - x0);
+                    this.applyWidths();
+                };
+                let up = () => {
+                    document.removeEventListener('mousemove', move);
+                    document.removeEventListener('mouseup', up);
+                    this.saveLayoutSoon();
+                };
+                document.addEventListener('mousemove', move);
+                document.addEventListener('mouseup', up);
+            });
+            cell.appendChild(grip);
+            row.appendChild(cell);
+        }
+        return row;
+    }
+
+    /** One picture row. */
+    itemRow(item) {
+        let row = document.createElement('div');
+        row.className = 'picbox-row';
+        let tick = document.createElement('input');
+        tick.type = 'checkbox';
+        tick.checked = this.checked.has(item.path);
+        tick.addEventListener('change', () => {
+            if (tick.checked) { this.checked.add(item.path); } else { this.checked.delete(item.path); }
+        });
+        row.appendChild(tick);
+        row.appendChild(this.thumbCell(item));
+        for (let id of this.layout.order) {
+            row.appendChild(this.cell(item, id));
+        }
+        return row;
+    }
+
+    /** The thumbnail; click = big view. Fetched once per page load. */
+    thumbCell(item) {
+        let box = document.createElement('div');
+        box.className = 'picbox-thumb';
+        let show = src => {
+            box.innerHTML = '';
+            if (!src) {
+                box.classList.add('picbox-missing');
+                box.textContent = 'file not found';
+                return;
+            }
+            let img = document.createElement('img');
+            img.src = src;
+            img.title = item.path;
+            img.addEventListener('click', () => this.bigView(item));
+            box.appendChild(img);
+        };
+        if (!item.exists) {
+            show('');
+        }
+        else if (item.path in this.thumbs) {
+            show(this.thumbs[item.path]);
+        }
+        else {
+            genericRequest('PicBoxThumb', { path: item.path }, data => {
+                this.thumbs[item.path] = data.missing ? '' : data.image;
+                show(this.thumbs[item.path]);
+            }, 0, e => {
+                box.classList.add('picbox-missing');
+                box.textContent = 'no thumbnail';
+                box.title = `${e}`;
+            });
+        }
+        return box;
+    }
+
+    /** One column cell of a row. */
+    cell(item, id) {
+        let span = document.createElement('span');
+        span.className = 'picbox-cell';
+        if (id == 'status') {
+            let select = document.createElement('select');
+            select.className = 'picbox-status';
+            let words = this.labels().map(l => l.word);
+            let options = ['', ...words];
+            if (item.status && !words.includes(item.status)) {
+                options.push(item.status);
+            }
+            for (let word of options) {
+                let option = document.createElement('option');
+                option.value = word;
+                option.textContent = word || '-';
+                select.appendChild(option);
+            }
+            select.value = item.status;
+            let paint = () => {
+                let label = this.labels().find(l => l.word == select.value);
+                select.style.background = label ? label.colour : '';
+                select.style.color = label ? PicBoxUI.textColour(label.colour) : '';
+            };
+            paint();
+            select.addEventListener('change', () => {
+                item.status = select.value;
+                paint();
+                this.saveItem(item);
+                this.renderChips();
+            });
+            span.appendChild(select);
+        }
+        else if (id == 'note') {
+            let input = document.createElement('input');
+            input.type = 'text';
+            input.className = 'picbox-note';
+            input.value = item.note;
+            input.placeholder = 'note...';
+            input.spellcheck = false;
+            input.addEventListener('change', () => {
+                item.note = input.value;
+                this.saveItem(item);
+            });
+            input.addEventListener('keydown', e => {
+                if (e.key == 'Enter') {
+                    input.blur();
+                }
+            });
+            span.appendChild(input);
+        }
+        else if (id == 'origin') {
+            span.textContent = item.origin;
+        }
+        else if (id == 'picture') {
+            span.textContent = `${item.date}  \u00b7  ${this.nick(item.model)}`;
+            span.title = item.path;
+        }
+        else if (id == 'added') {
+            let d = new Date(item.added);
+            span.textContent = isNaN(d) ? '' : `${d.getDate()} ${d.toLocaleString(undefined, { month: 'short' })} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+            span.title = item.added;
+        }
+        else if (id == 'actions' && item.exists) {
+            let init = document.createElement('button');
+            init.className = 'basic-button picbox-init';
+            init.textContent = 'Use as init';
+            init.addEventListener('click', () => this.useAsInit(item));
+            span.appendChild(init);
+            let info = document.createElement('button');
+            info.className = 'basic-button';
+            info.textContent = 'Info';
+            info.title = item.has_metadata ? 'Show the picture\'s Swarm data' : 'This picture has no Swarm data';
+            info.addEventListener('click', () => {
+                if (this.open.has(item.path)) { this.open.delete(item.path); } else { this.open.add(item.path); }
+                this.render();
+            });
+            span.appendChild(info);
+        }
+        return span;
+    }
+
+    /** The info line under a row: the picture's Swarm data. */
+    infoRow(item) {
+        let row = document.createElement('div');
+        row.className = 'picbox-row picbox-inforow';
+        row.appendChild(document.createElement('span'));
+        let text = document.createElement('div');
+        text.className = 'picbox-info';
+        text.textContent = 'reading...';
+        row.appendChild(text);
+        genericRequest('PicBoxImage', { path: item.path }, data => {
+            if (!data.metadata) {
+                text.textContent = 'No Swarm data in this picture.';
+                return;
+            }
+            let params = JSON.parse(data.metadata).sui_image_params || {};
+            let skip = ['prompt', 'negativeprompt'];
+            let parts = Object.keys(params).filter(k => !skip.includes(k)).map(k => `${k}: ${Array.isArray(params[k]) ? params[k].join(', ') : params[k]}`);
+            text.textContent = `${parts.join('  \u00b7  ')}\nprompt: ${params.prompt || ''}` + (params.negativeprompt ? `\nnegative: ${params.negativeprompt}` : '');
+        }, 0, e => {
+            text.textContent = `${e}`;
+        });
+        return row;
+    }
+
+    /** Stores status and note of one item. */
+    saveItem(item) {
+        genericRequest('PicBoxUpdate', { path: item.path, status: item.status, note: item.note }, () => {});
+    }
+
+    /** Paste in the paste field: the pasted lines go to the server as paths. */
+    onPaste(e) {
+        e.preventDefault();
+        let text = (e.clipboardData || window.clipboardData).getData('text');
+        this.addPaths(text);
+    }
+
+    /** Sends paths to the server and shows what didn't go in. */
+    addPaths(text) {
+        if (!text.trim()) {
+            return;
+        }
+        genericRequest('PicBoxAdd', { paths: text }, data => {
+            let problems = [];
+            if (data.already.length > 0) {
+                problems.push(`Already in the box (${data.already.length}):\n${data.already.join('\n')}`);
+            }
+            if (data.failed.length > 0) {
+                problems.push(`Not added (${data.failed.length}):\n${data.failed.join('\n')}`);
+            }
+            if (problems.length > 0) {
+                showError(`Pic box: ${data.added} added.\n\n${problems.join('\n\n')}`);
+            }
+            this.load();
+        });
+    }
+
+    /** Takes the ticked pictures out of the box. */
+    removeChecked() {
+        if (this.checked.size == 0) {
+            showError('Pic box: nothing ticked.');
+            return;
+        }
+        genericRequest('PicBoxRemove', { paths: [...this.checked].join('\n') }, () => {
+            this.checked.clear();
+            this.load();
+        });
+    }
+
+    /** Swarm's own full view with the whole picture and its Swarm data. */
+    bigView(item) {
+        genericRequest('PicBoxImage', { path: item.path }, data => {
+            imageFullView.showImage(data.image, data.metadata || '');
+        });
+    }
+
+    /** Puts the picture in Swarm's Init Image and switches that group on - what Swarm's own "Use As Init" button does. */
+    useAsInit(item) {
+        let initImageParam = document.getElementById('input_initimage');
+        if (!initImageParam) {
+            showError('Pic box: this Swarm page has no Init Image parameter.');
+            return;
+        }
+        genericRequest('PicBoxImage', { path: item.path }, data => {
+            fetch(data.image).then(r => r.blob()).then(blob => {
+                let name = item.path.split(/[\\/]/).pop();
+                let file = new File([blob], name, { type: blob.type || 'image/png' });
+                let container = new DataTransfer();
+                container.items.add(file);
+                initImageParam.files = container.files;
+                triggerChangeFor(initImageParam);
+                toggleGroupOpen(initImageParam, true);
+                let toggler = getRequiredElementById('input_group_content_initimage_toggle');
+                toggler.checked = true;
+                triggerChangeFor(toggler);
+            });
+        });
+    }
+
+    start() {
+        this.build();
+        sessionReadyCallbacks.push(() => {
+            if (getRequiredElementById('tool_selector').value == 'picbox') {
+                this.load();
+            }
+        });
+    }
+}
+
+let picBoxUI = new PicBoxUI();
+picBoxUI.start();
