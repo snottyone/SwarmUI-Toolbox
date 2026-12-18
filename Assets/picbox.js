@@ -30,24 +30,29 @@ class PicBoxUI {
             origin: { title: 'From', width: 70 },
             picture: { title: 'Picture', width: 200 },
             added: { title: 'Added', width: 100 },
-            actions: { title: '', width: 130 }
+            actions: { title: '', width: 180 }
         };
     }
 
-    /** Builds the Tools tab entry. */
+    /** Builds the pic box inside the Toolbox entry of the Tools tab; the Toolbox's own buttons go to the end of its bar. */
     build() {
-        this.tool = registerNewTool('picbox', 'Pic Box');
+        this.tool = getRequiredElementById('tool_toolbox');
+        let toolboxButtons = this.tool.querySelector('.toolbox-tool');
         this.tool.classList.add('picbox-tool');
-        this.tool.innerHTML = `
-<div class="picbox-bar">
+        this.tool.insertAdjacentHTML('beforeend', `
+<div class="picbox-bar" id="picbox_bar">
     <button class="basic-button" id="picbox_remove" title="Take the ticked pictures out of the box (the files stay)">Remove ticked</button>
     <input type="text" id="picbox_paste" class="picbox-paste" placeholder="Paste picture paths here (one per line)" spellcheck="false">
-    <label class="picbox-label">Row height <input type="range" id="picbox_rowheight" min="24" max="200" step="1"></label>
+    <label class="picbox-label">Row height <input type="range" class="picbox-range" id="picbox_rowheight" min="24" max="200" step="1"></label>
     <input type="text" id="picbox_find" class="picbox-find" placeholder="Filter..." spellcheck="false">
     <span id="picbox_chips" class="picbox-chips"></span>
     <button class="basic-button" id="picbox_reload" title="Read the list again">&#x21BB;</button>
 </div>
-<div class="picbox-list" id="picbox_list"></div>`;
+<div class="picbox-list" id="picbox_list"></div>`);
+        if (toolboxButtons) {
+            toolboxButtons.classList.add('picbox-toolbox-buttons');
+            getRequiredElementById('picbox_bar').appendChild(toolboxButtons);
+        }
         getRequiredElementById('picbox_remove').addEventListener('click', () => this.removeChecked());
         getRequiredElementById('picbox_paste').addEventListener('paste', e => this.onPaste(e));
         getRequiredElementById('picbox_rowheight').addEventListener('input', e => {
@@ -59,7 +64,7 @@ class PicBoxUI {
         getRequiredElementById('picbox_reload').addEventListener('click', () => this.load());
         let selector = getRequiredElementById('tool_selector');
         selector.addEventListener('change', () => {
-            if (selector.value == 'picbox' && !this.loaded) {
+            if (selector.value == 'toolbox' && !this.loaded) {
                 this.load();
             }
         });
@@ -525,7 +530,7 @@ class PicBoxUI {
     start() {
         this.build();
         sessionReadyCallbacks.push(() => {
-            if (getRequiredElementById('tool_selector').value == 'picbox') {
+            if (getRequiredElementById('tool_selector').value == 'toolbox') {
                 this.load();
             }
         });

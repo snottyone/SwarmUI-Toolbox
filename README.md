@@ -82,7 +82,7 @@ The keys don't work while you type in a field, with Ctrl/Alt held, or while anot
 
 ## Pic Box
 
-Tools tab > Pic Box: a list of pictures you collect to do something with later. Each Swarm has its own list (`Data/Toolbox_PicBox.json`), kept across restarts.
+Tools tab > Toolbox: a list of pictures you collect to do something with later. Each Swarm has its own list (`Data/Toolbox_PicBox.json`), kept across restarts.
 
 - Pictures come in by pasting their full paths (one per line) into the paste field, or from another program through the Swarm API call `PicBoxAdd`. A path already in the list isn't added twice; what couldn't be added is shown.
 - Each row: tick box, thumbnail (click = Swarm's full view), status label, note, the PC the picture is on, picture date and model, date added, Use as init, Info (the picture's Swarm data under the row).

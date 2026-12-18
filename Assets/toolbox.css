@@ -199,3 +199,8 @@
 .picbox-info { grid-column: 2 / -1; white-space: pre-wrap; font-size: 0.85em; opacity: 0.75; padding-bottom: 4px; max-width: 90vw; }
 .picbox-empty { padding: 1rem; opacity: 0.7; }
 .toolbox-section { margin-top: 1rem; }
+.picbox-toolbox-buttons { padding: 0 !important; margin-left: auto; }
+.picbox-label { white-space: nowrap; }
+.picbox-tool input.picbox-range { width: 10rem; height: 4px; background: var(--light-border, #555) !important; border-radius: 2px; }
+.picbox-tool input.picbox-range::-moz-range-track { background: var(--light-border, #555) !important; height: 4px; border-radius: 2px; }
+.picbox-tool input.picbox-range::-webkit-slider-runnable-track { background: var(--light-border, #555) !important; height: 4px; border-radius: 2px; }
