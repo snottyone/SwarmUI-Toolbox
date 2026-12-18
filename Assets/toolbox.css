@@ -204,3 +204,10 @@
 .picbox-tool input.picbox-range { width: 10rem; height: 4px; background: var(--light-border, #555) !important; border-radius: 2px; }
 .picbox-tool input.picbox-range::-moz-range-track { background: var(--light-border, #555) !important; height: 4px; border-radius: 2px; }
 .picbox-tool input.picbox-range::-webkit-slider-runnable-track { background: var(--light-border, #555) !important; height: 4px; border-radius: 2px; }
+.picbox-list.picbox-tiles { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 0.4rem; padding: 0.4rem; }
+.picbox-tile { position: relative; }
+.picbox-tile img { cursor: zoom-in; }
+.picbox-tile-tick { position: absolute; top: 4px; left: 4px; z-index: 3; }
+.picbox-tag { padding: 0 0.4rem; border-radius: 4px; font-size: 0.9em; }
+.picbox-tile-buttons { display: block; margin-top: 0.3rem; }
+.picbox-tile-buttons .basic-button { padding: 0.1rem 0.5rem; }

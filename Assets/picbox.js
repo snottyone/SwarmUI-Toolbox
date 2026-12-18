@@ -14,7 +14,7 @@ class PicBoxUI {
         /** Status filter: null = all, '' = no label, else the word. */
         this.filter = null;
         /** Column layout: order, widths, row height, sort. */
-        this.layout = { order: ['status', 'note', 'origin', 'picture', 'added', 'actions'], widths: {}, row_height: 60, sort: 'added', sort_desc: true };
+        this.layout = { order: ['status', 'note', 'origin', 'picture', 'added', 'actions'], widths: {}, row_height: 60, sort: 'added', sort_desc: true, view: 'list', format: 'Cards' };
         /** Column being dragged to a new place. */
         this.dragCol = null;
         /** Timer for saving the layout. */
@@ -43,7 +43,10 @@ class PicBoxUI {
 <div class="picbox-bar" id="picbox_bar">
     <button class="basic-button" id="picbox_remove" title="Take the ticked pictures out of the box (the files stay)">Remove ticked</button>
     <input type="text" id="picbox_paste" class="picbox-paste" placeholder="Paste picture paths here (one per line)" spellcheck="false">
-    <label class="picbox-label">Row height <input type="range" class="picbox-range" id="picbox_rowheight" min="24" max="200" step="1"></label>
+    <label class="picbox-label">View <select id="picbox_view"><option value="list">List</option><option value="tiles">Tiles</option></select></label>
+    <label class="picbox-label" id="picbox_rowheight_label">Row height <input type="range" class="picbox-range" id="picbox_rowheight" min="24" max="200" step="1"></label>
+    <label class="picbox-label" id="picbox_format_label">Size <select id="picbox_format"><option>Cards</option><option>Small Cards</option><option>Big Cards</option><option>Thumbnails</option><option>Small Thumbnails</option><option>Big Thumbnails</option><option>Giant Thumbnails</option></select></label>
+    <label class="picbox-label" id="picbox_sort_label">Sort <select id="picbox_sort"><option value="added">Added</option><option value="status">Status</option><option value="note">Note</option><option value="origin">From</option><option value="picture">Picture</option></select></label>
     <input type="text" id="picbox_find" class="picbox-find" placeholder="Filter..." spellcheck="false">
     <span id="picbox_chips" class="picbox-chips"></span>
     <button class="basic-button" id="picbox_reload" title="Read the list again">&#x21BB;</button>
@@ -61,6 +64,16 @@ class PicBoxUI {
             this.saveLayoutSoon();
         });
         getRequiredElementById('picbox_find').addEventListener('input', () => this.render());
+        for (let [id, key] of [['picbox_view', 'view'], ['picbox_format', 'format'], ['picbox_sort', 'sort']]) {
+            getRequiredElementById(id).addEventListener('change', e => {
+                this.layout[key] = e.target.value;
+                if (key == 'sort') {
+                    this.layout.sort_desc = e.target.value == 'added';
+                }
+                this.saveLayoutSoon();
+                this.render();
+            });
+        }
         getRequiredElementById('picbox_reload').addEventListener('click', () => this.load());
         let selector = getRequiredElementById('tool_selector');
         selector.addEventListener('change', () => {
@@ -192,13 +205,25 @@ class PicBoxUI {
         return lum > 150 ? '#000' : '#fff';
     }
 
-    /** Draws header and rows. */
+    /** Draws the list or the tiles. */
     render() {
         this.applyRowHeight();
         this.renderChips();
+        let tiles = this.layout.view == 'tiles';
+        getRequiredElementById('picbox_view').value = this.layout.view;
+        getRequiredElementById('picbox_format').value = this.layout.format;
+        getRequiredElementById('picbox_sort').value = this.layout.sort;
+        getRequiredElementById('picbox_rowheight_label').style.display = tiles ? 'none' : '';
+        getRequiredElementById('picbox_format_label').style.display = tiles ? '' : 'none';
+        getRequiredElementById('picbox_sort_label').style.display = tiles ? '' : 'none';
         let list = getRequiredElementById('picbox_list');
         list.innerHTML = '';
+        list.classList.toggle('picbox-tiles', tiles);
         let shown = this.shown();
+        if (tiles) {
+            this.renderTiles(list, shown);
+            return;
+        }
         list.appendChild(this.headerRow(shown));
         for (let item of shown) {
             let row = this.itemRow(item);
@@ -214,6 +239,91 @@ class PicBoxUI {
             list.appendChild(empty);
         }
         this.applyWidths();
+    }
+
+    /** Tiles in Swarm's own browser looks (the Cards / Thumbnails formats of the Models tab). */
+    renderTiles(list, shown) {
+        let format = this.layout.format;
+        if (this.items.length == 0) {
+            let empty = document.createElement('div');
+            empty.className = 'picbox-empty';
+            empty.textContent = 'No pictures yet. Send them from ACDSee, or paste their paths in the field above.';
+            list.appendChild(empty);
+        }
+        for (let item of shown) {
+            let div = document.createElement('div');
+            div.className = 'picbox-tile';
+            let tick = document.createElement('input');
+            tick.type = 'checkbox';
+            tick.className = 'picbox-tile-tick';
+            tick.checked = this.checked.has(item.path);
+            tick.addEventListener('change', () => {
+                if (tick.checked) { this.checked.add(item.path); } else { this.checked.delete(item.path); }
+            });
+            div.appendChild(tick);
+            let img = document.createElement('img');
+            img.className = 'image-block-img-inner';
+            img.title = item.path;
+            img.addEventListener('click', () => this.bigView(item));
+            div.appendChild(img);
+            this.fillThumb(item, img, div);
+            let text = document.createElement('div');
+            let label = this.labels().find(l => l.word == item.status);
+            let tag = item.status ? `<span class="picbox-tag" style="background:${label ? label.colour : '#555'};color:${PicBoxUI.textColour(label ? label.colour : '#555555')}">${ToolboxUI.esc(item.status)}</span> ` : '';
+            let line = `${ToolboxUI.esc(item.origin)} \u00b7 ${ToolboxUI.esc(item.date)} \u00b7 ${ToolboxUI.esc(this.nick(item.model))}`;
+            if (format.includes('Cards')) {
+                div.classList.add('model-block', 'model-block-hoverable');
+                if (format.startsWith('Small')) { div.classList.add('model-block-small'); }
+                else if (format.startsWith('Big')) { div.classList.add('model-block-big'); }
+                text.className = 'model-descblock';
+                text.innerHTML = `${tag}<b>${ToolboxUI.esc(item.note)}</b><br>${line}`;
+                let buttons = this.cell(item, 'actions');
+                buttons.className = 'picbox-tile-buttons';
+                buttons.querySelectorAll('button')[1]?.remove();
+                text.appendChild(buttons);
+            }
+            else {
+                div.classList.add('image-block', 'image-block-legacy');
+                let factor = 8;
+                if (format.startsWith('Big')) { factor = 15; div.classList.add('image-block-big'); }
+                else if (format.startsWith('Giant')) { factor = 25; div.classList.add('image-block-giant'); }
+                else if (format.startsWith('Small')) { factor = 5; div.classList.add('image-block-small'); }
+                div.style.width = `${factor * 2.33 + 1}rem`;
+                img.addEventListener('load', () => div.style.width = `${img.naturalWidth / img.naturalHeight * factor + 1}rem`);
+                text.className = 'image-preview-text image-preview-text-small';
+                text.innerHTML = `${tag}${ToolboxUI.esc(item.note || line)}`;
+            }
+            div.appendChild(text);
+            list.appendChild(div);
+        }
+    }
+
+    /** Puts the thumbnail into an img (tiles); missing files get a red box. */
+    fillThumb(item, img, div) {
+        let set = src => {
+            if (src) {
+                img.src = src;
+            }
+            else {
+                div.classList.add('picbox-missing');
+                img.alt = 'file not found';
+            }
+        };
+        if (!item.exists) {
+            set('');
+        }
+        else if (item.path in this.thumbs) {
+            set(this.thumbs[item.path]);
+        }
+        else {
+            genericRequest('PicBoxThumb', { path: item.path }, data => {
+                this.thumbs[item.path] = data.missing ? '' : data.image;
+                set(this.thumbs[item.path]);
+            }, 0, e => {
+                div.classList.add('picbox-missing');
+                div.title = `${e}`;
+            });
+        }
     }
 
     /** Header: tick-all box, then titles that sort on click, move by drag, and get wider/narrower at their right edge. */
