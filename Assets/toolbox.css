@@ -211,3 +211,9 @@
 .picbox-tag { padding: 0 0.4rem; border-radius: 4px; font-size: 0.9em; }
 .picbox-tile-buttons { display: block; margin-top: 0.3rem; }
 .picbox-tile-buttons .basic-button { padding: 0.1rem 0.5rem; }
+.picbox-info { white-space: normal !important; opacity: 0.9 !important; }
+.picbox-info .picbox-p-lines { column-width: 22rem; column-gap: 2rem; }
+.picbox-p-lines > div { break-inside: avoid; overflow-wrap: anywhere; }
+.picbox-p-prompt { margin: 0.2rem 0; overflow-wrap: anywhere; }
+.picbox-card-text { overflow-y: auto; font-size: 0.85em; }
+.picbox-card-text .picbox-p-lines > div { line-height: 1.35; }

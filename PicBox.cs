@@ -136,7 +136,8 @@ public static class PicBox
             ["model"] = item.Model,
             ["origin"] = Origin(item.Path),
             ["exists"] = File.Exists(item.Path),
-            ["has_metadata"] = item.Metadata is not null
+            ["has_metadata"] = item.Metadata is not null,
+            ["params"] = FullMetadata(item)?["sui_image_params"]
         };
     }
 

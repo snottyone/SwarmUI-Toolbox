@@ -198,6 +198,47 @@ class PicBoxUI {
         add(`no label ${this.items.filter(i => !i.status).length}`, '', null);
     }
 
+    /** A picture's Swarm settings as readable HTML: prompt (and negative) first, then one "Name: value" per line,
+     * names as Swarm's parameter list calls them, size and LoRAs put together. */
+    static paramsHtml(params) {
+        if (!params) {
+            return '<i>No Swarm data in this picture.</i>';
+        }
+        let esc = ToolboxUI.esc;
+        let name = key => (typeof getParamById == 'function' && getParamById(key)?.name) || key;
+        let out = [];
+        if (params.prompt) {
+            out.push(`<div class="picbox-p-prompt"><b>Prompt:</b> ${esc(params.prompt)}</div>`);
+        }
+        if (params.negativeprompt) {
+            out.push(`<div class="picbox-p-prompt"><b>Negative:</b> ${esc(params.negativeprompt)}</div>`);
+        }
+        let lines = [];
+        if (params.width && params.height) {
+            lines.push(`<b>Size:</b> ${esc(params.width)} x ${esc(params.height)}`);
+        }
+        if (Array.isArray(params.loras)) {
+            let weights = params.loraweights || [];
+            lines.push(`<b>LoRAs:</b> ${params.loras.map((l, i) => `${esc(l.split('/').pop())}${weights[i] !== undefined ? ` @ ${esc(weights[i])}` : ''}`).join(', ')}`);
+        }
+        let skip = ['prompt', 'negativeprompt', 'width', 'height', 'loras', 'loraweights'];
+        for (let key of Object.keys(params)) {
+            if (skip.includes(key)) {
+                continue;
+            }
+            let value = params[key];
+            if (Array.isArray(value)) {
+                value = value.join(', ');
+            }
+            else if (value && typeof value == 'object') {
+                value = JSON.stringify(value);
+            }
+            lines.push(`<b>${esc(name(key))}:</b> ${esc(value)}`);
+        }
+        out.push(`<div class="picbox-p-lines">${lines.map(l => `<div>${l}</div>`).join('')}</div>`);
+        return out.join('');
+    }
+
     /** Black or white text, whichever reads on the colour. */
     static textColour(hex) {
         let n = parseInt(hex.slice(1), 16);
@@ -275,12 +316,12 @@ class PicBoxUI {
                 div.classList.add('model-block', 'model-block-hoverable');
                 if (format.startsWith('Small')) { div.classList.add('model-block-small'); }
                 else if (format.startsWith('Big')) { div.classList.add('model-block-big'); }
-                text.className = 'model-descblock';
-                text.innerHTML = `${tag}<b>${ToolboxUI.esc(item.note)}</b><br>${line}`;
+                text.className = 'model-descblock picbox-card-text';
                 let buttons = this.cell(item, 'actions');
                 buttons.className = 'picbox-tile-buttons';
                 buttons.querySelectorAll('button')[1]?.remove();
                 text.appendChild(buttons);
+                text.insertAdjacentHTML('beforeend', `<div>${tag}<b>${ToolboxUI.esc(item.note)}</b></div><div>${line}</div>` + PicBoxUI.paramsHtml(item.params));
             }
             else {
                 div.classList.add('image-block', 'image-block-legacy');
@@ -546,22 +587,15 @@ class PicBoxUI {
         row.appendChild(document.createElement('span'));
         let text = document.createElement('div');
         text.className = 'picbox-info';
-        text.textContent = 'reading...';
         row.appendChild(text);
+        if (item.params || !item.has_metadata) {
+            text.innerHTML = PicBoxUI.paramsHtml(item.params);
+            return row;
+        }
+        text.textContent = 'reading...';
         genericRequest('PicBoxImage', { path: item.path }, data => {
-            if (!data.metadata) {
-                text.textContent = 'No Swarm data in this picture.';
-                return;
-            }
-            let parsed = JSON.parse(data.metadata);
-            if (parsed.raw_metadata) {
-                text.textContent = parsed.raw_metadata;
-                return;
-            }
-            let params = parsed.sui_image_params || {};
-            let skip = ['prompt', 'negativeprompt'];
-            let parts = Object.keys(params).filter(k => !skip.includes(k)).map(k => `${k}: ${Array.isArray(params[k]) ? params[k].join(', ') : params[k]}`);
-            text.textContent = `${parts.join('  \u00b7  ')}\nprompt: ${params.prompt || ''}` + (params.negativeprompt ? `\nnegative: ${params.negativeprompt}` : '');
+            let parsed = data.metadata ? JSON.parse(data.metadata) : {};
+            text.textContent = parsed.raw_metadata || 'No Swarm data in this picture.';
         }, 0, e => {
             text.textContent = `${e}`;
         });
