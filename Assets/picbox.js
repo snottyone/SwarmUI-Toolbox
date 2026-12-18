@@ -553,7 +553,12 @@ class PicBoxUI {
                 text.textContent = 'No Swarm data in this picture.';
                 return;
             }
-            let params = JSON.parse(data.metadata).sui_image_params || {};
+            let parsed = JSON.parse(data.metadata);
+            if (parsed.raw_metadata) {
+                text.textContent = parsed.raw_metadata;
+                return;
+            }
+            let params = parsed.sui_image_params || {};
             let skip = ['prompt', 'negativeprompt'];
             let parts = Object.keys(params).filter(k => !skip.includes(k)).map(k => `${k}: ${Array.isArray(params[k]) ? params[k].join(', ') : params[k]}`);
             text.textContent = `${parts.join('  \u00b7  ')}\nprompt: ${params.prompt || ''}` + (params.negativeprompt ? `\nnegative: ${params.negativeprompt}` : '');

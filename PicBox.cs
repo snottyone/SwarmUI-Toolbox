@@ -184,7 +184,19 @@ public static class PicBox
         string ext = System.IO.Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
         ImageFile img = new Image(raw, MediaType.GetByExtension(ext));
         PicBoxItem item = new() { Path = path, Added = DateTime.UtcNow.ToString("o") };
-        JObject meta = img.GetSUIMetadata();
+        JObject meta = null;
+        string metaText = img.GetMetadata();
+        if (!string.IsNullOrWhiteSpace(metaText))
+        {
+            try
+            {
+                meta = JObject.Parse(metaText);
+            }
+            catch (JsonException)
+            {
+                meta = new JObject() { ["raw_metadata"] = metaText };
+            }
+        }
         item.Metadata = meta;
         string name = System.IO.Path.GetFileNameWithoutExtension(path);
         string[] parts = name.Split(" - ");
@@ -385,6 +397,21 @@ public static class PicBox
         }
     }
 
+    /// <summary>The item's Swarm data in Swarm's own shape ({"sui_image_params": ...}). Items added by the first version stored only the
+    /// params; those are wrapped.</summary>
+    public static JObject FullMetadata(PicBoxItem item)
+    {
+        if (item.Metadata is null)
+        {
+            return null;
+        }
+        if (item.Metadata["sui_image_params"] is not null || item.Metadata["raw_metadata"] is not null)
+        {
+            return item.Metadata;
+        }
+        return new JObject() { ["sui_image_params"] = item.Metadata };
+    }
+
     /// <summary>API route: the whole picture of a listed item as a data URL, plus its Swarm data (for the big view and use as init).</summary>
     [API.APIDescription("Returns a pic box picture as a data URL, with its Swarm data.", "\"image\": \"data:...\", \"metadata\": \"...\"")]
     public static async Task<JObject> PicBoxImage(Session session,
@@ -407,7 +434,7 @@ public static class PicBox
             return new JObject()
             {
                 ["image"] = $"data:{mime};base64," + Convert.ToBase64String(File.ReadAllBytes(item.Path)),
-                ["metadata"] = item.Metadata?.ToString(Formatting.None)
+                ["metadata"] = FullMetadata(item)?.ToString(Formatting.None)
             };
         }
         catch (Exception ex)
