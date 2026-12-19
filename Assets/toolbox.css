@@ -201,7 +201,7 @@
 .toolbox-section { margin-top: 1rem; }
 .picbox-toolbox-buttons { padding: 0 !important; margin-left: auto; }
 .picbox-label { white-space: nowrap; }
-.picbox-tool input.picbox-range { width: 10rem; height: 4px; background: var(--light-border, #555) !important; border-radius: 2px; }
+.picbox-tool input.picbox-range { width: 12rem; height: 24px; background: transparent !important; --range-thumb-width: 14px; --range-thumb-height: 22px; }
 .picbox-tool input.picbox-range::-moz-range-track { background: var(--light-border, #555) !important; height: 4px; border-radius: 2px; }
 .picbox-tool input.picbox-range::-webkit-slider-runnable-track { background: var(--light-border, #555) !important; height: 4px; border-radius: 2px; }
 .picbox-list.picbox-tiles { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 0.4rem; padding: 0.4rem; }
@@ -225,3 +225,6 @@
 .toolbox-pairs.toolbox-nicks td:nth-child(2) { width: auto; }
 .toolbox-pairs.toolbox-nicks td:nth-child(3) { width: 2rem; }
 #toolbox_tab { height: 100%; }
+
+.picbox-tool input.picbox-range::-moz-range-thumb { border-radius: 4px; }
+.picbox-refresh-error { color: var(--text-danger, #e66); }

@@ -50,6 +50,7 @@ class PicBoxUI {
     <input type="text" id="picbox_find" class="picbox-find" placeholder="Filter..." spellcheck="false">
     <span id="picbox_chips" class="picbox-chips"></span>
     <button class="basic-button" id="picbox_reload" title="Read the list again">&#x21BB;</button>
+    <span class="picbox-refresh-error" id="picbox_refresh_error"></span>
 </div>
 <div class="picbox-list" id="picbox_list"></div>`);
         if (toolboxButtons) {
@@ -79,7 +80,62 @@ class PicBoxUI {
             if (!this.loaded) {
                 this.load();
             }
+            else {
+                this.refresh();
+            }
         });
+        // While the tab is shown, new pictures (sent from ACDSee) and changes made in another browser show up by themselves.
+        setInterval(() => {
+            if (this.loaded && document.visibilityState == 'visible' && getRequiredElementById('toolbox_tab').classList.contains('active')) {
+                this.refresh();
+            }
+        }, 5000);
+        getRequiredElementById('picbox_list').addEventListener('focusout', () => {
+            if (this.pendingItems) {
+                setTimeout(() => this.applyPending(), 0);
+            }
+        });
+    }
+
+    /** What decides whether the list changed: paths, status, note, file there. */
+    static signature(items) {
+        return JSON.stringify(items.map(i => [i.path, i.status, i.note, i.exists]));
+    }
+
+    /** Reads the list again; draws only when it changed. While a note or label is being edited in the box, the new list waits
+     * until that field is left, so typing isn't lost. A failed read shows in the bar and clears on the next good one. */
+    refresh() {
+        if (this.refreshing) {
+            return;
+        }
+        this.refreshing = true;
+        let status = getRequiredElementById('picbox_refresh_error');
+        genericRequest('PicBoxList', {}, data => {
+            this.refreshing = false;
+            status.textContent = '';
+            if (PicBoxUI.signature(data.items) == PicBoxUI.signature(this.pendingItems || this.items)) {
+                return;
+            }
+            this.pendingItems = data.items;
+            this.applyPending();
+        }, 0, e => {
+            this.refreshing = false;
+            status.textContent = `List not updated: ${e}`;
+        });
+    }
+
+    /** Puts a newly read list on screen, unless a field in the box has the keyboard. */
+    applyPending() {
+        if (!this.pendingItems) {
+            return;
+        }
+        let active = document.activeElement;
+        if (active && getRequiredElementById('picbox_list').contains(active) && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName) && active.type != 'checkbox') {
+            return;
+        }
+        this.items = this.pendingItems;
+        this.pendingItems = null;
+        this.render();
     }
 
     /** Labels from the Toolbox setup. */
@@ -97,6 +153,7 @@ class PicBoxUI {
     load() {
         genericRequest('PicBoxList', {}, data => {
             this.items = data.items;
+            this.pendingItems = null;
             if (data.layout && data.layout.order) {
                 this.layout = Object.assign(this.layout, data.layout);
                 for (let id of Object.keys(PicBoxUI.COLUMNS)) {
