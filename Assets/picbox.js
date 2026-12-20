@@ -30,7 +30,7 @@ class PicBoxUI {
             origin: { title: 'From', width: 70 },
             picture: { title: 'Picture', width: 200 },
             added: { title: 'Added', width: 100 },
-            actions: { title: '', width: 180 }
+            actions: { title: '', width: 340 }
         };
     }
 
@@ -623,6 +623,17 @@ class PicBoxUI {
             init.textContent = 'Use as init';
             init.addEventListener('click', () => this.useAsInit(item));
             span.appendChild(init);
+            let keyframe = document.createElement('button');
+            keyframe.className = 'basic-button picbox-init';
+            keyframe.textContent = 'Use as keyframe';
+            keyframe.title = 'Puts the picture in VideoStages as clip 0\'s first keyframe';
+            keyframe.addEventListener('click', () => this.useAsKeyframe(item));
+            span.appendChild(keyframe);
+            let copy = document.createElement('button');
+            copy.className = 'basic-button';
+            copy.textContent = 'Copy path';
+            copy.addEventListener('click', () => this.copyPath(item, copy));
+            span.appendChild(copy);
             let info = document.createElement('button');
             info.className = 'basic-button';
             info.textContent = 'Info';
@@ -730,6 +741,81 @@ class PicBoxUI {
                 triggerChangeFor(toggler);
             });
         });
+    }
+
+    /** Puts the picture in VideoStages as clip 0's first keyframe (frame 1 from the start), replacing one already there.
+     * Writes VideoStages' own data field (input_videostages), which the extension re-reads every 200 ms. */
+    useAsKeyframe(item) {
+        let dataInput = document.getElementById('input_videostages');
+        if (!dataInput) {
+            showError('Pic box: this Swarm page has no VideoStages.');
+            return;
+        }
+        let doc;
+        try {
+            doc = JSON.parse(dataInput.value);
+        }
+        catch (e) {
+            showError('Pic box: VideoStages has no clip yet - add one first.');
+            return;
+        }
+        if (!doc || !Array.isArray(doc.clips) || doc.clips.length == 0) {
+            showError('Pic box: VideoStages has no clip yet - add one first.');
+            return;
+        }
+        genericRequest('PicBoxImage', { path: item.path }, data => {
+            let current;
+            try {
+                current = JSON.parse(dataInput.value);
+            }
+            catch (e) {
+                showError('Pic box: VideoStages data changed meanwhile and could not be read - nothing set.');
+                return;
+            }
+            let clip = current.clips[0];
+            let name = item.path.split(/[\\/]/).pop();
+            let old = clip.keyframes || [];
+            let replaced = old.findIndex(k => k.frame == 1 && !k.fromEnd);
+            let keyframes = old.filter((k, i) => i != replaced);
+            // Each stage keeps one strength per keyframe, in keyframe order: drop the replaced one, put 1 (full, as an init image) first.
+            for (let stage of clip.stages || []) {
+                if (Array.isArray(stage.keyframeStrengths)) {
+                    let strengths = stage.keyframeStrengths.filter((s, i) => i != replaced);
+                    strengths.unshift(1);
+                    stage.keyframeStrengths = strengths;
+                }
+            }
+            keyframes.unshift({
+                id: `keyframe_picbox_${Date.now()}`,
+                source: 'Upload',
+                uploadFileName: name,
+                uploadedImage: { data: data.image, fileName: name },
+                frame: 1,
+                fromEnd: false
+            });
+            clip.keyframes = keyframes;
+            dataInput.value = JSON.stringify(current);
+            triggerChangeFor(dataInput);
+        });
+    }
+
+    /** Copies the picture's full path. Plain http pages get no navigator.clipboard, so the copy goes through a selected text field. */
+    copyPath(item, button) {
+        let field = document.createElement('textarea');
+        field.value = item.path;
+        field.style.position = 'fixed';
+        field.style.opacity = '0';
+        document.body.appendChild(field);
+        field.select();
+        let done = document.execCommand('copy');
+        field.remove();
+        if (!done) {
+            showError('Pic box: the browser refused to copy the path.');
+            return;
+        }
+        let text = button.textContent;
+        button.textContent = 'Copied';
+        setTimeout(() => button.textContent = text, 1500);
     }
 
     start() {
