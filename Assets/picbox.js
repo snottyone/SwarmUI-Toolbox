@@ -623,12 +623,12 @@ class PicBoxUI {
             init.textContent = 'Use as init';
             init.addEventListener('click', () => this.useAsInit(item));
             span.appendChild(init);
-            let keyframe = document.createElement('button');
-            keyframe.className = 'basic-button picbox-init';
-            keyframe.textContent = 'Use as keyframe';
-            keyframe.title = 'Puts the picture in VideoStages as clip 0\'s first keyframe';
-            keyframe.addEventListener('click', () => this.useAsKeyframe(item));
-            span.appendChild(keyframe);
+            let reference = document.createElement('button');
+            reference.className = 'basic-button picbox-init';
+            reference.textContent = 'Use as reference';
+            reference.title = 'Puts the picture in VideoStages as the uploaded picture reference of every clip';
+            reference.addEventListener('click', () => this.useAsReference(item));
+            span.appendChild(reference);
             let copy = document.createElement('button');
             copy.className = 'basic-button';
             copy.textContent = 'Copy path';
@@ -743,9 +743,11 @@ class PicBoxUI {
         });
     }
 
-    /** Puts the picture in VideoStages as clip 0's first keyframe (frame 1 from the start), replacing one already there.
+    /** Puts the picture in VideoStages as an uploaded image reference in EVERY clip, first in the list.
+     * Uploaded image references already in a clip are replaced (VideoStages keeps uploads only in page memory, so after a
+     * page reload they are lost - this puts the picture back in one click). Other references stay as they are.
      * Writes VideoStages' own data field (input_videostages), which the extension re-reads every 200 ms. */
-    useAsKeyframe(item) {
+    useAsReference(item) {
         let dataInput = document.getElementById('input_videostages');
         if (!dataInput) {
             showError('Pic box: this Swarm page has no VideoStages.');
@@ -772,28 +774,24 @@ class PicBoxUI {
                 showError('Pic box: VideoStages data changed meanwhile and could not be read - nothing set.');
                 return;
             }
-            let clip = current.clips[0];
             let name = item.path.split(/[\\/]/).pop();
-            let old = clip.keyframes || [];
-            let replaced = old.findIndex(k => k.frame == 1 && !k.fromEnd);
-            let keyframes = old.filter((k, i) => i != replaced);
-            // Each stage keeps one strength per keyframe, in keyframe order: drop the replaced one, put 1 (full, as an init image) first.
-            for (let stage of clip.stages || []) {
-                if (Array.isArray(stage.keyframeStrengths)) {
-                    let strengths = stage.keyframeStrengths.filter((s, i) => i != replaced);
-                    strengths.unshift(1);
-                    stage.keyframeStrengths = strengths;
-                }
-            }
-            keyframes.unshift({
-                id: `keyframe_picbox_${Date.now()}`,
-                source: 'Upload',
-                uploadFileName: name,
-                uploadedImage: { data: data.image, fileName: name },
-                frame: 1,
-                fromEnd: false
+            let stamp = Date.now();
+            current.clips.forEach((clip, index) => {
+                let others = (clip.references || []).filter(r => !(r.kind == 'image' && r.source == 'Upload'));
+                others.unshift({
+                    id: `clip_reference_picbox_${stamp}_${index}`,
+                    kind: 'image',
+                    source: 'Upload',
+                    uploadedMedia: { data: data.image, fileName: name },
+                    includeSoundtrack: false,
+                    mediaDurationSeconds: 0,
+                    drivesClipLength: false,
+                    mediaScale: 1,
+                    startSeconds: 0,
+                    lengthSeconds: 0
+                });
+                clip.references = others;
             });
-            clip.keyframes = keyframes;
             dataInput.value = JSON.stringify(current);
             triggerChangeFor(dataInput);
         });
