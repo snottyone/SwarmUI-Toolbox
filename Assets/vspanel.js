@@ -1223,10 +1223,10 @@ class VSPanelUI {
         return this.fold('prompt', `Prompt · Clip ${i}`, sum, inner);
     }
 
-    /** The join between two clip cards in the left column: the same list as in the Join section, for the clip above it. */
+    /** The join between two clip cards in the left column: the same list and overlap as in the Join section, for the clip above it. */
     joinRow(clip, i) {
         let mode = clip.boundaryOut || 'cut';
-        return `<div class="vsp-join">↓ <select data-join="${i}" title="How Clip ${i} joins Clip ${i + 1}">${this.opts(['cut', 'continue', 'crossfade'], mode)}</select>${mode == 'cut' ? '' : ' ' + (clip.boundaryOutOverlap ?? 0) + ' f'} ↓</div>`;
+        return `<div class="vsp-join">↓ <select data-join="${i}" title="How Clip ${i} joins Clip ${i + 1}">${this.opts(['cut', 'continue', 'crossfade'], mode)}</select>${mode == 'cut' ? '' : ` <input type="number" min="0" step="1" data-joinov="${i}" title="Overlap (frames)" value="${clip.boundaryOutOverlap ?? 0}"> f`} ↓</div>`;
     }
 
     joinSection(clip, i, doc) {
@@ -2212,6 +2212,18 @@ class VSPanelUI {
         if (t.dataset.join) {
             this.editDoc(d => {
                 d.clips[parseInt(t.dataset.join)].boundaryOut = t.value;
+            });
+            this.render(true);
+            return;
+        }
+        if (t.dataset.joinov) {
+            let value = parseFloat(t.value);
+            if (isNaN(value)) {
+                this.fail(`VS panel: '${t.value}' is not a number.`);
+                return;
+            }
+            this.editDoc(d => {
+                d.clips[parseInt(t.dataset.joinov)].boundaryOutOverlap = value;
             });
             this.render(true);
             return;
