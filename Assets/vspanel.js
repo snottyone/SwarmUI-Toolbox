@@ -32,6 +32,8 @@ class VSPanelUI {
         this.own = 0;
         this.renderPending = false;
         this.proj = this.loadJson('vsp_project', null) || this.freshProject();
+        this.proj.media = this.proj.media || {}; // file name -> full path of the project's video and sound files
+        this.medias = {};
         this.folds = this.loadJson('vsp_folds', {});
         this.boxh = this.loadJson('vsp_boxh', {});
         this.cols = this.loadJson('vsp_cols', {});
@@ -82,7 +84,7 @@ class VSPanelUI {
     }
 
     freshProject() {
-        return { name: '', pictures: [], project_fields: {}, fields: {}, dirty: false };
+        return { name: '', pictures: [], project_fields: {}, fields: {}, media: {}, dirty: false };
     }
 
     saveProj() {
@@ -704,9 +706,28 @@ class VSPanelUI {
                     k.uploadedImage = null;
                 }
             });
+            // video and sound files: kept as their path (owner: "by path")
+            let byPath = (holder, key, what) => {
+                let m = holder?.[key];
+                if (!m?.data) {
+                    return;
+                }
+                let path = m.fileName && this.proj.media[m.fileName];
+                if (path) {
+                    m.vspPath = path;
+                    m.data = '';
+                }
+                else if (`${m.data}`.startsWith('vst-browser-media:')) {
+                    this.saveProblems.push(`Clip ${ci}: ${what} ${m.fileName || ''} was not picked by path - saved without it`);
+                    holder[key] = null;
+                }
+            };
+            byPath(clip, 'initVideo', 'source video');
+            byPath(clip, 'uploadedAudio', 'audio file');
         });
         return {
             version: 2,
+            media: this.proj.media,
             pictures: pics,
             project_fields: this.proj.project_fields,
             clips: doc.clips.map(c => this.proj.fields[c.id] || { template: this.RAW, raw: this.clipBody(doc.clips.indexOf(c)) || '' }),
@@ -815,7 +836,7 @@ class VSPanelUI {
             }
             return c;
         });
-        let proj = { name, pictures, project_fields: file.project_fields || {}, fields: {}, dirty: false };
+        let proj = { name, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, dirty: false };
         try {
             if (file.videostages) {
                 let vs = file.videostages;
@@ -848,6 +869,20 @@ class VSPanelUI {
                             catch (e) {
                                 k.uploadedImage = null;
                                 problems.push(`keyframe ${ki} picture ${path} left out: ${e.message}`);
+                            }
+                        }
+                    }
+                    for (let [key, what] of [['initVideo', 'source video'], ['uploadedAudio', 'audio file']]) {
+                        let m = clip[key];
+                        if (m?.vspPath) {
+                            let path = this.localPath(m.vspPath);
+                            delete m.vspPath;
+                            try {
+                                m.data = await this.media(path);
+                            }
+                            catch (e) {
+                                clip[key] = null;
+                                problems.push(`${what} ${path} left out: ${e.message}`);
                             }
                         }
                     }
@@ -1317,6 +1352,313 @@ class VSPanelUI {
         }
     }
 
+    // ---------- video and sound files by path (owner: "Yes, by path"); VideoStages' rules from initVideoPanel.ts, audioPanel.ts,
+    // mediaProbe.ts, trimGeometry.ts, renderUtils.ts, clipRelationships.ts ----------
+
+    /** A video or sound file of Swarm's PC as a data URL (cached per path). */
+    media(path) {
+        if (!this.medias[path]) {
+            this.medias[path] = this.request('VSPanelMedia', { path }).then(d => d.data);
+            this.medias[path].catch(() => delete this.medias[path]);
+        }
+        return this.medias[path];
+    }
+
+    /** Length (s) and fps of a video or sound file, the way VideoStages probes it (fps from 12 frames' times; null if unknown). */
+    probeMedia(data, kind) {
+        return new Promise(resolve => {
+            let el = document.createElement(kind == 'audio' ? 'audio' : 'video');
+            el.muted = true;
+            el.preload = 'auto';
+            let done = false;
+            let finish = r => {
+                if (done) {
+                    return;
+                }
+                done = true;
+                clearTimeout(timer);
+                el.pause();
+                el.removeAttribute('src');
+                el.load();
+                resolve(r);
+            };
+            // on timeout keep a length already read (VideoStages drops it too); only fps stays unknown
+            let timer = setTimeout(() => finish({ duration: isFinite(el.duration) && el.duration > 0 ? el.duration : 0, fps: null }), 8000);
+            el.addEventListener('error', () => finish({ duration: 0, fps: null }));
+            el.addEventListener('loadedmetadata', () => {
+                let duration = isFinite(el.duration) ? el.duration : 0;
+                if (!(duration > 0) || kind == 'audio' || !el.requestVideoFrameCallback) {
+                    finish({ duration, fps: null });
+                    return;
+                }
+                let times = [];
+                let step = (now, meta) => {
+                    times.push(meta.mediaTime);
+                    if (times.length >= 12 || meta.mediaTime >= duration) {
+                        let deltas = times.slice(1).map((t, i) => t - times[i]).filter(d => d > 0.0005).sort((a, b) => a - b);
+                        let fps = deltas.length < 4 ? null : Math.round(1 / deltas[Math.floor(deltas.length / 2)]);
+                        finish({ duration, fps: fps >= 1 && fps <= 240 ? fps : null });
+                        return;
+                    }
+                    el.requestVideoFrameCallback(step);
+                };
+                el.requestVideoFrameCallback(step);
+                el.play()?.catch(() => finish({ duration, fps: null }));
+            });
+            el.src = data;
+        });
+    }
+
+    timelineFps() {
+        return Math.max(1, Math.round(parseFloat(this.fpsInput()?.value) || 24));
+    }
+
+    /** VideoStages' snapDurationToFps: whole frames, rounded down to a tenth. */
+    snapToFps(seconds, fps) {
+        if (!isFinite(seconds) || seconds <= 0 || !isFinite(fps) || fps <= 0) {
+            return seconds;
+        }
+        return Math.max(0.1, Math.floor(Math.max(1, Math.ceil(seconds * fps)) / fps * 10) / 10);
+    }
+
+    tenth(v) {
+        return Math.round(v * 10) / 10;
+    }
+
+    /** VideoStages' fromInOut + setInPoint / setOutPoint: a new In or Out point, snapped and kept within the file. */
+    trimRange(cur, edge, value, limit, minLength, fps) {
+        let inS = cur.startSeconds, outS = this.tenth(cur.startSeconds + cur.lengthSeconds);
+        if (edge == 'in') {
+            inS = Math.max(0, Math.min(value, outS - minLength));
+        }
+        else {
+            outS = Math.min(limit, Math.max(value, inS + minLength));
+        }
+        let start = this.tenth(inS);
+        let length = fps ? this.snapToFps(this.tenth(outS) - start, fps) : this.tenth(outS) - start;
+        let s = Math.min(Math.max(start, 0), Math.max(0, limit - minLength));
+        let l = Math.min(Math.max(length, minLength), Math.max(minLength, limit - s));
+        return { startSeconds: s, lengthSeconds: l };
+    }
+
+    /** VideoStages' applyClipDurationResize: the clip's duration (fps-snapped) and its keyframes kept within it. */
+    resizeClip(c, seconds) {
+        c.duration = this.snapToFps(Math.max(1, seconds), this.timelineFps());
+        this.clampKeyframes(c);
+    }
+
+    /** VideoStages' clipOutputsOnlyAudio / incomingAudioOnlyClipIndex: the clip before it that gives only sound, or null. */
+    audioOnlyBefore(clips, i) {
+        if (i == 1 && clips[0]?.audioOnly) {
+            return 0;
+        }
+        let prev = -1;
+        for (let j = 0; j < i; j++) {
+            if (!clips[j].skipped) {
+                prev = j;
+            }
+        }
+        if (prev < 0) {
+            return null;
+        }
+        let p = clips[prev], stages = p.stages || [];
+        let firstSkipped = stages.findIndex(s => s.skipped === true);
+        let active = firstSkipped < 0 ? stages.length : firstSkipped;
+        let only = p.audioOnly === true || (stages[0]?.audioOnly === true && !stages[0].skipped && active == 1);
+        return only ? prev : null;
+    }
+
+    /** Source video, as VideoStages' initVideoPanel.ts: a video file (by path) or the previous clip's output, with In / Out. */
+    sourceVideoSection(clip, i, doc) {
+        let src = clip.initVideo;
+        let audioPrev = i > 0 && this.audioOnlyBefore(doc.clips, i) !== null;
+        let isPrev = src?.source == 'Previous Clip';
+        let inner = '';
+        if (i > 0) {
+            inner += `<div class="vsp-grid"><div class="vsp-f"><label>Video source</label><select data-src="kind">${this.opts([{ v: 'Upload', l: 'Upload (a file by path)' },
+                { v: 'Previous Clip', l: audioPrev ? 'Previous Clip Output (audio only)' : 'Previous Clip Output' }], isPrev ? 'Previous Clip' : 'Upload')}</select></div></div>`;
+        }
+        inner += `<div class="vsp-hint">${isPrev ? 'Uses the previous clip\'s decoded output as this clip\'s starting footage.' : 'Use an existing video file as this clip instead of generating it.'}</div>`;
+        if (!isPrev) {
+            let path = src?.fileName ? (this.proj.media[src.fileName] || '') : '';
+            inner += `<div class="vsp-grid"><div class="vsp-f full"><label>Video file (full path on Swarm's PC)</label><input type="text" data-src="path" value="${this.esc(path)}" placeholder="${this.esc(src?.fileName || 'F:\\...\\video.mp4')}"></div></div>`;
+        }
+        if (src) {
+            let limit = src.durationSeconds > 0 ? src.durationSeconds : src.startSeconds + src.lengthSeconds;
+            inner += `<div class="vsp-hint">${isPrev ? `Previous output: ${(src.durationSeconds || 0).toFixed(1)} s` : `${this.esc(src.fileName || '')} · Detected: ${src.fps > 0 ? src.fps + ' fps' : 'unknown fps'} · ${src.durationSeconds > 0 ? src.durationSeconds.toFixed(1) + ' s' : 'unknown length'}`}</div>`
+                + `<div class="vsp-grid"><div class="vsp-f"><label>In (s)</label><input type="number" min="0" max="${limit}" step="0.1" data-src="in" value="${src.startSeconds}"></div>`
+                + `<div class="vsp-f"><label>Out (s) - the clip's duration follows</label><input type="number" min="1" max="${limit}" step="0.1" data-src="out" value="${this.tenth(src.startSeconds + src.lengthSeconds)}"></div></div>`
+                + `<div class="vsp-hint">This range is the clip's starting point: the first stage refines it using its Control value, later stages refine or upscale it, and a retake regenerates part of it.</div>`
+                + `<button class="vsp-btn small" data-src-remove="1" style="margin-top:6px">Remove source video</button>`;
+        }
+        return this.fold('src', 'Source video', src ? (isPrev ? 'previous clip' : src.fileName || 'set') : 'none', inner, false);
+    }
+
+    async changeSourceVideo(key, value) {
+        let fps = this.timelineFps();
+        if (key == 'kind') {
+            this.editDoc(d => {
+                let c = d.clips[this.sel], prev = d.clips[this.sel - 1];
+                if (value == 'Previous Clip') {
+                    if (!prev || this.audioOnlyBefore(d.clips, this.sel) !== null) {
+                        this.fail('VS panel: the clip before gives only sound - no video to start from.');
+                        return;
+                    }
+                    c.initVideo = { source: 'Previous Clip', data: '', fileName: null, fps, durationSeconds: prev.duration, startSeconds: 0, lengthSeconds: prev.duration };
+                    this.resizeClip(c, prev.duration);
+                }
+                else if (c.initVideo?.source == 'Previous Clip') {
+                    c.initVideo = null;
+                }
+            });
+        }
+        else if (key == 'path') {
+            let path = this.localPath(value.trim());
+            if (!path) {
+                return;
+            }
+            let data;
+            try {
+                data = await this.media(path);
+            }
+            catch (e) {
+                this.fail(e.message);
+                return;
+            }
+            let probe = await this.probeMedia(data, 'video');
+            let fileName = this.baseName(path);
+            this.proj.media[fileName] = path;
+            this.markDirty();
+            this.editDoc(d => {
+                let c = d.clips[this.sel];
+                c.initVideo = { source: 'Upload', data, fileName, fps: probe.fps ?? 0, durationSeconds: probe.duration, startSeconds: 0, lengthSeconds: probe.duration > 0 ? probe.duration : c.duration };
+                this.resizeClip(c, c.initVideo.lengthSeconds);
+            });
+        }
+        else {
+            let v = parseFloat(value);
+            if (isNaN(v)) {
+                this.fail(`VS panel: '${value}' is not a number.`);
+                return;
+            }
+            this.editDoc(d => {
+                let c = d.clips[this.sel], src = c.initVideo;
+                if (!src) {
+                    return;
+                }
+                let limit = src.durationSeconds > 0 ? src.durationSeconds : src.startSeconds + src.lengthSeconds;
+                Object.assign(src, this.trimRange(src, key, v, limit, 1, fps));
+                this.resizeClip(c, src.lengthSeconds);
+            });
+        }
+        this.render(true);
+    }
+
+    /** Audio, as VideoStages' audioPanel.ts: where the clip's sound comes from, reuse, clip length from the sound, a file by path
+     * with In / Out. */
+    audioSection(clip, i, doc) {
+        let fromClip = this.audioOnlyBefore(doc.clips, i);
+        let options = fromClip !== null ? [{ v: 'Previous Clip', l: `Clip ${fromClip} audio` }]
+            : [{ v: 'Native', l: 'Native' }, { v: 'Upload', l: 'Upload (a file by path)' }, { v: 'ControlNet', l: 'ControlNet' }, ...(i > 0 ? [{ v: 'Previous Clip', l: 'Previous Clip Output' }] : [])];
+        let source = fromClip !== null ? 'Previous Clip' : (clip.audioSource || 'Native');
+        let canLength = ['Upload', 'Previous Clip', 'ControlNet'].includes(source) || /^AceStepFun/i.test(source);
+        let isAce = /^AceStepFun/i.test(source);
+        let chk = (key, label, on, disabled, title) => `<div class="vsp-f chk"${title ? ` title="${this.esc(title)}"` : ''}><input type="checkbox" id="vsp_au_${key}" data-au="${key}"${on ? ' checked' : ''}${disabled ? ' disabled' : ''}><label for="vsp_au_${key}">${label}</label></div>`;
+        let inner = `<div class="vsp-grid"><div class="vsp-f"><label>Audio Source</label><select data-au="audioSource"${fromClip !== null ? ' disabled' : ''}>${this.opts(options, source)}</select></div>`
+            + chk('reuseAudio', 'Reuse Captured Stage Audio', clip.reuseAudio === true, false, 'Capture this clip\'s audio after its second active stage and reuse it from the third active stage on. Needs at least three active stages.')
+            + chk('clipLengthFromAudio', 'Clip Length from Audio', clip.clipLengthFromAudio === true, !canLength, 'The clip\'s duration follows its audio. Only for sources with a known length.')
+            + chk('saveAudioTrack', 'Save audio separately', clip.saveAudioTrack === true && isAce, !isAce, 'Only for generated (AceStep) audio.') + `</div>`;
+        if (clip.clipLengthFromControlNet) {
+            inner += `<div class="vsp-hint">Control-signal-derived clip duration is active. <button class="vsp-btn small" data-au-nocontrol="1">Remove control-signal-derived duration</button></div>`;
+        }
+        if (source == 'Upload') {
+            let a = clip.uploadedAudio;
+            let path = a?.fileName ? (this.proj.media[a.fileName] || '') : '';
+            let limit = clip.uploadedAudioDurationSeconds || 0;
+            let shown = clip.uploadedAudioLengthSeconds > 0 ? { startSeconds: clip.uploadedAudioStartSeconds, lengthSeconds: clip.uploadedAudioLengthSeconds } : { startSeconds: 0, lengthSeconds: limit };
+            inner += `<div class="vsp-grid"><div class="vsp-f full"><label>Audio file (full path on Swarm's PC)</label><input type="text" data-au="path" value="${this.esc(path)}" placeholder="${this.esc(a?.fileName || 'F:\\...\\sound.mp3')}"></div></div>`;
+            if (a) {
+                inner += `<div class="vsp-hint">${this.esc(a.fileName || '')} · ${limit > 0 ? limit.toFixed(1) + ' s' : 'unknown length'}</div>`;
+                if (limit > 0) {
+                    inner += `<div class="vsp-grid"><div class="vsp-f"><label>In (s)</label><input type="number" min="0" max="${limit}" step="0.1" data-au="in" value="${shown.startSeconds}"></div>`
+                        + `<div class="vsp-f"><label>Out (s)</label><input type="number" min="0.1" max="${limit}" step="0.1" data-au="out" value="${this.tenth(shown.startSeconds + shown.lengthSeconds)}"></div></div>`;
+                }
+                inner += `<button class="vsp-btn small" data-au-remove="1" style="margin-top:6px">Remove audio file</button>`;
+            }
+        }
+        return this.fold('audio', 'Audio', `${source}${clip.uploadedAudio ? ' · ' + (clip.uploadedAudio.fileName || 'file') : ''}`, inner, false);
+    }
+
+    /** VideoStages' commitAudio: after every audio change the dependent values are tidied the same way. */
+    tidyAudio(c) {
+        let s = c.audioSource;
+        let canLength = ['Upload', 'Previous Clip', 'ControlNet'].includes(s) || /^AceStepFun/i.test(s);
+        c.clipLengthFromAudio = canLength && c.clipLengthFromAudio;
+        if (c.clipLengthFromAudio) {
+            c.clipLengthFromControlNet = false;
+        }
+        c.saveAudioTrack = /^AceStepFun/i.test(s) && c.saveAudioTrack;
+        c.uploadedAudio = s == 'Upload' ? c.uploadedAudio : null;
+        if (s != 'Upload') {
+            c.uploadedAudioDurationSeconds = 0;
+            c.uploadedAudioStartSeconds = 0;
+            c.uploadedAudioLengthSeconds = 0;
+        }
+    }
+
+    async changeAudio(key, t) {
+        if (key == 'path') {
+            let path = this.localPath(t.value.trim());
+            if (!path) {
+                return;
+            }
+            let data;
+            try {
+                data = await this.media(path);
+            }
+            catch (e) {
+                this.fail(e.message);
+                return;
+            }
+            let fileName = this.baseName(path);
+            this.proj.media[fileName] = path;
+            this.markDirty();
+            let probe = await this.probeMedia(data, 'audio');
+            this.editDoc(d => {
+                let c = d.clips[this.sel];
+                c.uploadedAudio = { data, fileName };
+                c.uploadedAudioDurationSeconds = this.tenth(probe.duration || 0);
+                c.uploadedAudioStartSeconds = 0;
+                c.uploadedAudioLengthSeconds = 0;
+                this.tidyAudio(c);
+            });
+        }
+        else if (key == 'in' || key == 'out') {
+            let v = parseFloat(t.value);
+            if (isNaN(v)) {
+                this.fail(`VS panel: '${t.value}' is not a number.`);
+                return;
+            }
+            this.editDoc(d => {
+                let c = d.clips[this.sel], limit = c.uploadedAudioDurationSeconds;
+                let cur = c.uploadedAudioLengthSeconds > 0 ? { startSeconds: c.uploadedAudioStartSeconds, lengthSeconds: c.uploadedAudioLengthSeconds } : { startSeconds: 0, lengthSeconds: limit };
+                let next = this.trimRange(cur, key, v, limit, 0.1, 0);
+                let whole = next.startSeconds <= 0 && next.lengthSeconds >= limit;
+                c.uploadedAudioStartSeconds = whole ? 0 : next.startSeconds;
+                c.uploadedAudioLengthSeconds = whole ? 0 : next.lengthSeconds;
+                this.tidyAudio(c);
+            });
+        }
+        else {
+            this.editDoc(d => {
+                let c = d.clips[this.sel];
+                c[key] = t.type == 'checkbox' ? t.checked : t.value;
+                this.tidyAudio(c);
+            });
+        }
+        this.render(true);
+    }
+
     /** A stage's Keyframe Strengths, as VideoStages' referenceGuideSection.ts (0-1, one per keyframe). */
     keyframeStrengthsHtml(clip, s, si) {
         let kfs = clip.keyframes || [];
@@ -1367,8 +1709,8 @@ class VSPanelUI {
         let item = (id, name, sum) => this.fold(id, name, sum, `<div class="vsp-hint">Editing ${name} comes with the panel's next step - until then in VideoStages' own tab.</div>`
             + `<button class="vsp-btn small" data-vstab="1" style="margin-top:6px">Open VideoStages' tab</button>`, false, '', true);
         return this.keyframesSection(clip)
-            + item('src', 'Source video', clip.initVideo ? (clip.initVideo.fileName || 'set') : 'none')
-            + item('audio', 'Audio', `${clip.audioSource || ''}${clip.uploadedAudio ? ' · ' + (clip.uploadedAudio.fileName || 'upload') : ''}`)
+            + this.sourceVideoSection(clip, i, doc)
+            + this.audioSection(clip, i, doc)
             + item('retake', 'Retake', clip.retake ? `${clip.retake.startSeconds}-${clip.retake.startSeconds + clip.retake.lengthSeconds} s` : 'none')
             + item('relay', 'Relay prompts', `${windows} set`)
             + item('iclora', 'IC-LoRAs', `${(clip.icLoras || []).length} set`)
@@ -1681,6 +2023,24 @@ class VSPanelUI {
             let ki = parseInt(x.dataset.kfpic);
             this.pickPicture(`Picture for Keyframe ${ki}`, path => this.keyframePicture(ki, path));
         }
+        else if (t.closest('[data-src-remove]')) {
+            this.editDoc(d => d.clips[this.sel].initVideo = null);
+            this.render(true);
+        }
+        else if (t.closest('[data-au-remove]')) {
+            this.editDoc(d => {
+                let c = d.clips[this.sel];
+                c.uploadedAudio = null;
+                c.uploadedAudioDurationSeconds = 0;
+                c.uploadedAudioStartSeconds = 0;
+                c.uploadedAudioLengthSeconds = 0;
+            });
+            this.render(true);
+        }
+        else if (t.closest('[data-au-nocontrol]')) {
+            this.editDoc(d => d.clips[this.sel].clipLengthFromControlNet = false);
+            this.render(true);
+        }
         else if ((x = t.closest('[data-delkf]'))) {
             this.editDoc(d => this.removeKeyframe(d.clips[this.sel], parseInt(x.dataset.delkf)));
             this.render(true);
@@ -1835,6 +2195,14 @@ class VSPanelUI {
                 }
             });
             this.render(true);
+            return;
+        }
+        if (t.dataset.src) {
+            this.changeSourceVideo(t.dataset.src, t.value);
+            return;
+        }
+        if (t.dataset.au) {
+            this.changeAudio(t.dataset.au, t);
             return;
         }
         if (t.dataset.kfkey) {

@@ -25,6 +25,43 @@ public static class VSPanel
         API.RegisterAPICall(VSPanelOpen, false, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelSave, true, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelImage, false, Toolbox.PermUse);
+        API.RegisterAPICall(VSPanelMedia, false, Toolbox.PermUse);
+    }
+
+    /// <summary>Video and sound files the panel takes by path (owner 2026-12-22: "Yes, by path").</summary>
+    public static readonly Dictionary<string, string> MediaTypes = new()
+    {
+        ["mp4"] = "video/mp4", ["m4v"] = "video/mp4", ["webm"] = "video/webm", ["mov"] = "video/quicktime", ["mkv"] = "video/x-matroska",
+        ["mp3"] = "audio/mpeg", ["wav"] = "audio/wav", ["flac"] = "audio/flac", ["ogg"] = "audio/ogg", ["m4a"] = "audio/mp4", ["aac"] = "audio/aac", ["opus"] = "audio/ogg"
+    };
+
+    /// <summary>API route: a video or sound file of this Swarm's PC as a data URL (source video, clip audio, voices).</summary>
+    [API.APIDescription("Returns a video or sound file as a data URL.", "\"data\": \"data:...\", \"kind\": \"video\" or \"audio\"")]
+    public static async Task<JObject> VSPanelMedia(Session session,
+        [API.APIParameter("The file's full path on this Swarm's PC.")] string path)
+    {
+        path = (path ?? "").Trim().Trim('"');
+        string ext = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        if (!MediaTypes.TryGetValue(ext, out string mime))
+        {
+            return Error($"{path} is not a video or sound file ({string.Join(", ", MediaTypes.Keys)}).");
+        }
+        if (!File.Exists(path))
+        {
+            return Error($"{path}: file not found (from this Swarm's PC).");
+        }
+        try
+        {
+            return new JObject()
+            {
+                ["data"] = $"data:{mime};base64," + Convert.ToBase64String(await File.ReadAllBytesAsync(path)),
+                ["kind"] = mime.StartsWith("video") ? "video" : "audio"
+            };
+        }
+        catch (Exception ex)
+        {
+            return Error($"could not read {path}: {ex.Message}");
+        }
     }
 
     /// <summary>Error JSON.</summary>
