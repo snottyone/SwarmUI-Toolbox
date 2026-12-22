@@ -15,6 +15,7 @@ class VSPanelUI {
         this.RAW = '(imported text)';
         this.TEMPLATES = ['first_clip', 'next_clip'];
         this.CARRIED = ['subjects'];
+        this.DEFAULT_MODEL = 'MiniMax/MiniMax_H3_pruned_fp8_scaled_-_fl2va_pruned_fp8_scaled.safetensors';
         this.MARKER = /\{(@?)([A-Za-z_][A-Za-z0-9_]*)(?:=([^}]*))?\}/g;
         this.EMPTY = '\x00';
         this.templates = {};
@@ -462,12 +463,29 @@ class VSPanelUI {
         });
     }
 
+    /** A new clip gets a MiniMax model: VideoStages' own default is Swarm's Model / Video Model field, else the first model of its
+     * list (LTX/...). Owner 2026-12-22: "why would it choose an ltx model in the first place? it's a minimax builder" - the model of
+     * the clip before it when that is MiniMax, else MiniMax_H3_pruned_fp8_scaled (owner: "Yes, that one"). */
+    minimaxModel(index) {
+        this.editDoc(doc => {
+            let clip = doc.clips[index];
+            let before = doc.clips[index - 1]?.stages?.[0]?.model || '';
+            let model = /^MiniMax\//i.test(before) ? before : this.DEFAULT_MODEL;
+            for (let stage of clip.stages || []) {
+                if (!/^MiniMax\//i.test(stage.model || '')) {
+                    stage.model = model; // as the panel's model dropdown: VideoStages works out the rest from the name
+                }
+            }
+        });
+    }
+
     async addClip(template) {
         try {
             await this.loadTemplates();
             let doc = this.readDoc();
             let previous = doc.clips.length ? this.proj.fields[doc.clips[doc.clips.length - 1].id] : null;
             let index = await this.addVsClip();
+            this.minimaxModel(index);
             let clip = this.readDoc().clips[index];
             this.proj.fields[clip.id] = this.newFields(template, previous);
             this.writeClip(index);
@@ -783,7 +801,7 @@ class VSPanelUI {
                 parts.lead = parts.lead.trimEnd();
                 this.writePrompt(this.joinPrompt(parts));
                 for (let i = 0; i < fieldList.length; i++) {
-                    await this.addVsClip();
+                    this.minimaxModel(await this.addVsClip());
                 }
                 if (pictures.length) {
                     try {
