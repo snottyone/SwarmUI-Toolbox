@@ -120,7 +120,25 @@ class VSPanelUI {
         return doc;
     }
 
+    /** VideoStages keeps two labels beside a model's name (architectureHint, modelProfileId). It makes a first clip for LTX, and
+     * changing only the name left "ltx2" / "ltx-2.3" there: a parser warning in every video. Values: MiniMaxArchitectureModule.cs. */
+    minimaxLabels(doc) {
+        for (let clip of doc.clips || []) {
+            let stages = clip.stages || [];
+            for (let stage of stages) {
+                if (/^MiniMax\//i.test(stage.model || '')) {
+                    stage.modelProfileId = 'minimax-h3';
+                }
+            }
+            if (/^MiniMax\//i.test(stages[0]?.model || '')) {
+                clip.architectureHint = 'minimax';
+                clip.modelProfileId = 'minimax-h3';
+            }
+        }
+    }
+
     writeDoc(doc) {
+        this.minimaxLabels(doc);
         let el = this.dataInput();
         this.own++;
         try {
