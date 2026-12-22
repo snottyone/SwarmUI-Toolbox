@@ -1,0 +1,1467 @@
+/**
+ * VS panel: a full-page panel over Swarm that edits VideoStages (owner 2026-12-22: "a replacement for the terrible UI VS has").
+ * Layout = mockup A (owner: "definitely three columns"): clips + project pictures | the clip's H3 prompt fields + join | the clip's settings.
+ * Opens with F8 or the 'VS Panel' button beside VideoStages' tab, Esc closes. Columns resize by their edges; fold state, column widths and
+ * every text box's height (per clip) are remembered in this browser.
+ *
+ * Data: VideoStages keeps everything in Swarm's hidden field #input_videostages (JSON) and the clip prompts in the main prompt as
+ * <videoclip[n]> sections. The panel reads and writes those two fields, so VideoStages' own tab and Generate see every change.
+ * A new clip is made by VideoStages' own '+ Add clip' (its defaults); everything else is written into the JSON.
+ * The H3 prompt fields of each clip (template + values) live in the panel's project, keyed by VideoStages' clip id.
+ */
+class VSPanelUI {
+
+    constructor() {
+        this.RAW = '(imported text)';
+        this.TEMPLATES = ['first_clip', 'next_clip'];
+        this.CARRIED = ['subjects'];
+        this.MARKER = /\{(@?)([A-Za-z_][A-Za-z0-9_]*)(?:=([^}]*))?\}/g;
+        this.EMPTY = '\x00';
+        this.templates = {};
+        this.choices = {};
+        this.loras = null;
+        this.loraPreviews = {};
+        this.images = {};
+        this.sel = 0;
+        this.own = 0;
+        this.renderPending = false;
+        this.proj = this.loadJson('vsp_project', null) || this.freshProject();
+        this.folds = this.loadJson('vsp_folds', {});
+        this.boxh = this.loadJson('vsp_boxh', {});
+        this.cols = this.loadJson('vsp_cols', {});
+        this.root = null;
+    }
+
+    // ---------- small helpers ----------
+
+    loadJson(key, fallback) {
+        try {
+            let raw = localStorage.getItem(key);
+            return raw ? JSON.parse(raw) : fallback;
+        }
+        catch (e) {
+            showError(`VS panel: the saved panel data '${key}' in this browser could not be read (${e.message}) - starting without it.`);
+            return fallback;
+        }
+    }
+
+    saveJson(key, value) {
+        try {
+            localStorage.setItem(key, JSON.stringify(value));
+        }
+        catch (e) {
+            showError(`VS panel: could not keep '${key}' in this browser: ${e.message}`);
+        }
+    }
+
+    esc(text) {
+        return `${text ?? ''}`.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    request(url, data) {
+        return new Promise((resolve, reject) => {
+            genericRequest(url, data, d => {
+                if (d && d.error) {
+                    reject(new Error(d.error));
+                }
+                else {
+                    resolve(d);
+                }
+            }, 0, e => reject(new Error(`${e}`)));
+        });
+    }
+
+    fail(text) {
+        showError(text);
+    }
+
+    freshProject() {
+        return { name: '', pictures: [], project_fields: {}, fields: {}, dirty: false };
+    }
+
+    saveProj() {
+        this.saveJson('vsp_project', this.proj);
+    }
+
+    markDirty() {
+        this.proj.dirty = true;
+        this.saveProj();
+        let flag = this.root?.querySelector('.vsp-projname');
+        if (flag) {
+            flag.innerHTML = this.projLabel();
+        }
+    }
+
+    // ---------- VideoStages' two fields ----------
+
+    dataInput() {
+        return document.getElementById('input_videostages');
+    }
+
+    promptInput() {
+        return document.getElementById('input_prompt');
+    }
+
+    readDoc() {
+        let el = this.dataInput();
+        if (!el || !el.value.trim()) {
+            return { schemaVersion: 11, clips: [] };
+        }
+        let doc = JSON.parse(el.value);
+        doc.clips = doc.clips || [];
+        return doc;
+    }
+
+    writeDoc(doc) {
+        let el = this.dataInput();
+        this.own++;
+        try {
+            el.value = JSON.stringify(doc);
+            triggerChangeFor(el);
+        }
+        finally {
+            this.own--;
+        }
+    }
+
+    /** Reads the doc, lets fn change it, writes it back. Any failure reaches the owner. */
+    editDoc(fn) {
+        let doc;
+        try {
+            doc = this.readDoc();
+        }
+        catch (e) {
+            this.fail(`VS panel: VideoStages' data could not be read (${e.message}) - nothing changed.`);
+            return;
+        }
+        fn(doc);
+        this.writeDoc(doc);
+        this.markDirty();
+    }
+
+    // ---------- the main prompt's <videoclip[n]> sections ----------
+
+    splitPrompt(text) {
+        let re = /<(videoclip|voice)\[(\d+)\](?::([^>]*))?>/g;
+        let segs = [], m, last = 0, lead = null;
+        while ((m = re.exec(text)) !== null) {
+            if (lead === null) {
+                lead = text.substring(0, m.index);
+            }
+            else {
+                segs[segs.length - 1].body = text.substring(last, m.index);
+            }
+            segs.push({ kind: m[1], idx: parseInt(m[2]), win: m[3] ?? null, body: '' });
+            last = m.index + m[0].length;
+        }
+        if (lead === null) {
+            return { lead: text, segs: [] };
+        }
+        segs[segs.length - 1].body = text.substring(last);
+        return { lead, segs };
+    }
+
+    joinPrompt(parts) {
+        return parts.lead + parts.segs.map(s => `<${s.kind}[${s.idx}]${s.win === null ? '' : ':' + s.win}>` + s.body).join('');
+    }
+
+    clipBody(index) {
+        let seg = this.splitPrompt(this.promptInput()?.value || '').segs.find(s => s.kind == 'videoclip' && s.idx == index && s.win === null);
+        return seg ? seg.body.trim() : null;
+    }
+
+    writePrompt(text) {
+        let el = this.promptInput();
+        if (el.value == text) {
+            return;
+        }
+        this.own++;
+        try {
+            el.value = text;
+            triggerChangeFor(el);
+        }
+        finally {
+            this.own--;
+        }
+    }
+
+    setClipBody(index, body) {
+        let parts = this.splitPrompt(this.promptInput().value);
+        let seg = parts.segs.find(s => s.kind == 'videoclip' && s.idx == index && s.win === null);
+        if (seg) {
+            seg.body = `\n${body}\n`;
+        }
+        else {
+            let fresh = { kind: 'videoclip', idx: index, win: null, body: `\n${body}\n` };
+            let at = parts.segs.findIndex(s => s.kind == 'videoclip' && s.idx > index);
+            if (at < 0) {
+                at = parts.segs.findIndex(s => s.kind == 'voice');
+            }
+            if (at < 0) {
+                at = parts.segs.length;
+            }
+            parts.segs.splice(at, 0, fresh);
+        }
+        this.writePrompt(this.joinPrompt(parts));
+    }
+
+    /** Takes out clip index's sections (whole clip and windows) and moves the later clips' numbers down by one. */
+    removeClipSections(index) {
+        let parts = this.splitPrompt(this.promptInput().value);
+        parts.segs = parts.segs.filter(s => !(s.kind == 'videoclip' && s.idx == index));
+        parts.segs.forEach(s => {
+            if (s.kind == 'videoclip' && s.idx > index) {
+                s.idx--;
+            }
+        });
+        if (parts.segs.length == 0) {
+            parts.lead = parts.lead.trimEnd();
+        }
+        this.writePrompt(this.joinPrompt(parts));
+    }
+
+    // ---------- H3 templates (same rules as the H3 Prompt Builder's h3core.py) ----------
+
+    async loadTemplates() {
+        if (Object.keys(this.templates).length) {
+            return;
+        }
+        let get = async name => {
+            let resp = await fetch(`ExtensionFile/Toolbox/Assets/h3/${name}.txt?r=${Date.now()}`);
+            if (!resp.ok) {
+                throw new Error(`template file ${name}.txt: HTTP ${resp.status}`);
+            }
+            return (await resp.text()).replace(/\r/g, '').replace(/\n+$/, '');
+        };
+        for (let name of this.TEMPLATES) {
+            this.templates[name] = await get(name);
+        }
+        let lists = {}, cur = null;
+        for (let line of (await get('choices')).split('\n')) {
+            line = line.trim();
+            if (!line || line.startsWith('#')) {
+                continue;
+            }
+            let m = line.match(/^\[(\w+)\]$/);
+            if (m) {
+                cur = lists[m[1]] = lists[m[1]] || [];
+            }
+            else if (cur) {
+                cur.push(line);
+            }
+        }
+        this.choices = lists;
+    }
+
+    fieldsOf(text) {
+        let out = [], seen = new Set();
+        for (let m of text.matchAll(this.MARKER)) {
+            let proj = m[1] == '@', name = m[2], key = (proj ? '@' : '') + name;
+            if (seen.has(key)) {
+                continue;
+            }
+            seen.add(key);
+            let kind = name == 'camera' && !proj ? 'camera' : (this.choices[name] ? 'choice' : 'text');
+            out.push({ name, project: proj, kind, def: m[3] || '' });
+        }
+        return out;
+    }
+
+    cameraText(move, amplitude, speed) {
+        if (!(move || '').trim()) {
+            return '';
+        }
+        return ['The camera', move.trim(), ...[amplitude, speed].map(p => (p || '').trim()).filter(p => p)].join(' ') + '.';
+    }
+
+    tidy(text) {
+        let reg = new RegExp(` *${this.EMPTY}[ ${this.EMPTY}]*`, 'g');
+        return text.split('\n').map(line => line.replace(reg, (match, offset) => {
+            let before = line.substring(0, offset), after = line.substring(offset + match.length);
+            if (!before || !after || before.endsWith('(') || '.,;:)'.includes(after[0])) {
+                return '';
+            }
+            return ' ';
+        })).join('\n');
+    }
+
+    valueOf(field, f) {
+        if (field.project) {
+            return this.proj.project_fields[field.name] ?? field.def;
+        }
+        let vals = f.values || {};
+        if (field.kind == 'camera') {
+            return this.cameraText(vals.camera, vals.amplitude, vals.speed);
+        }
+        return vals[field.name] ?? field.def;
+    }
+
+    renderClip(f) {
+        if (f.template == this.RAW) {
+            return (f.raw || '').trim();
+        }
+        let text = this.templates[f.template];
+        if (text === undefined) {
+            return `[template '${f.template}' not found]`;
+        }
+        let fields = {};
+        this.fieldsOf(text).forEach(fl => fields[(fl.project ? '@' : '') + fl.name] = fl);
+        return this.tidy(text.replace(this.MARKER, (all, at, name) => (`${this.valueOf(fields[(at == '@' ? '@' : '') + name], f)}`.trim() || this.EMPTY)));
+    }
+
+    newFields(template, previous) {
+        let f = { template, values: {} };
+        if (template == this.RAW) {
+            f.raw = '';
+            return f;
+        }
+        let before = previous?.values || {};
+        for (let fl of this.fieldsOf(this.templates[template])) {
+            if (fl.project) {
+                continue;
+            }
+            if (fl.kind == 'camera') {
+                Object.assign(f.values, { camera: '', amplitude: '', speed: '' });
+            }
+            else if (this.CARRIED.includes(fl.name) && before[fl.name]) {
+                f.values[fl.name] = before[fl.name];
+            }
+            else {
+                f.values[fl.name] = fl.def;
+            }
+        }
+        return f;
+    }
+
+    /** Writes the clip's prompt section from its fields. */
+    writeClip(index) {
+        let doc = this.readDoc();
+        let clip = doc.clips[index];
+        let f = clip && this.proj.fields[clip.id];
+        if (!f) {
+            return;
+        }
+        this.setClipBody(index, this.renderClip(f));
+        this.markDirty();
+    }
+
+    // ---------- pictures ----------
+
+    /** A path as this Swarm's PC sees it: DRIVE's L: (R9's F:), O:/N: (X3D's F:/C:) and the UNC forms are changed back. */
+    localPath(path) {
+        path = path.trim().replace(/^"|"$/g, '').replace(/\//g, '\\');
+        let host = location.hostname.toLowerCase();
+        let map = host.startsWith('r9') ? [[/^L:\\/i, 'F:\\'], [/^\\\\r9-5090\\f\\/i, 'F:\\']]
+            : host.startsWith('x3d') ? [[/^O:\\/i, 'F:\\'], [/^N:\\/i, 'C:\\'], [/^\\\\x3d\\f\\/i, 'F:\\'], [/^\\\\x3d\\c\\/i, 'C:\\']] : [];
+        for (let [re, to] of map) {
+            if (re.test(path)) {
+                return path.replace(re, to);
+            }
+        }
+        return path;
+    }
+
+    async image(path) {
+        if (!this.images[path]) {
+            this.images[path] = this.request('VSPanelImage', { path }).then(d => d.image);
+            this.images[path].catch(() => delete this.images[path]);
+        }
+        return this.images[path];
+    }
+
+    baseName(path) {
+        return path.split(/[\\/]/).pop();
+    }
+
+    pcName(path) {
+        let host = location.hostname.toLowerCase();
+        if (host.startsWith('r9')) {
+            return 'R9';
+        }
+        if (host.startsWith('x3d')) {
+            return 'X3D';
+        }
+        let unc = path.match(/^\\\\([^\\]+)\\/);
+        return unc ? unc[1].split('-')[0].toUpperCase() : '';
+    }
+
+    saveName() {
+        let first = this.proj.pictures[0];
+        let m = first && this.baseName(first).match(/\d{4}-\d\d-\d\d - \d\d-\d\d-\d\d/);
+        if (!m) {
+            return '';
+        }
+        let pc = this.pcName(first);
+        return `${pc ? pc + ' - ' : ''}${m[0]}.h3.json`;
+    }
+
+    async referenceFor(path) {
+        let data = await this.image(path);
+        return {
+            id: `clip_reference_vsp_${Date.now()}_${Math.floor(Math.random() * 1e6)}`,
+            kind: 'image', source: 'Upload', uploadedMedia: { data, fileName: this.baseName(path) },
+            includeSoundtrack: false, mediaDurationSeconds: 0, drivesClipLength: false, mediaScale: 1, startSeconds: 0, lengthSeconds: 0
+        };
+    }
+
+    /** Sets a clip's picture reference: replaces its first uploaded image reference, or adds one. */
+    async setReference(clipIndex, path) {
+        let ref;
+        try {
+            ref = await this.referenceFor(path);
+        }
+        catch (e) {
+            this.fail(e.message);
+            return;
+        }
+        this.editDoc(doc => {
+            let clip = doc.clips[clipIndex];
+            let refs = clip.references || [];
+            let at = refs.findIndex(r => r.kind == 'image' && r.source == 'Upload');
+            if (at >= 0) {
+                refs[at] = ref;
+            }
+            else {
+                refs.unshift(ref);
+            }
+            clip.references = refs;
+        });
+        this.render();
+    }
+
+    // ---------- clips ----------
+
+    vsAddButton() {
+        return [...document.querySelectorAll('#videostages-editor button')].find(b => b.textContent.trim() == '+ Add clip');
+    }
+
+    /** Adds a clip through VideoStages' own '+ Add clip' (its defaults, settings from the clip before); resolves to the new clip's index. */
+    addVsClip() {
+        return new Promise((resolve, reject) => {
+            let button = this.vsAddButton();
+            if (!button) {
+                reject(new Error('VS panel: VideoStages\' "+ Add clip" button was not found - is VideoStages loaded on this page?'));
+                return;
+            }
+            let before = this.readDoc().clips.length;
+            button.click();
+            let tries = 0;
+            let check = () => {
+                let now = this.readDoc().clips.length;
+                if (now > before) {
+                    resolve(now - 1);
+                }
+                else if (++tries > 50) {
+                    reject(new Error('VS panel: VideoStages did not add the clip within 5 seconds.'));
+                }
+                else {
+                    setTimeout(check, 100);
+                }
+            };
+            setTimeout(check, 100);
+        });
+    }
+
+    async addClip(template) {
+        try {
+            await this.loadTemplates();
+            let doc = this.readDoc();
+            let previous = doc.clips.length ? this.proj.fields[doc.clips[doc.clips.length - 1].id] : null;
+            let index = await this.addVsClip();
+            let clip = this.readDoc().clips[index];
+            this.proj.fields[clip.id] = this.newFields(template, previous);
+            this.writeClip(index);
+            this.sel = index;
+            if (template == 'first_clip') {
+                this.nextTemplate = 'next_clip';
+            }
+            this.markDirty();
+            this.render();
+        }
+        catch (e) {
+            this.fail(e.message);
+        }
+    }
+
+    deleteClip(index) {
+        let doc = this.readDoc();
+        let clip = doc.clips[index];
+        if (!clip || !confirm(`Delete Clip ${index}?`)) {
+            return;
+        }
+        this.removeClipSections(index);
+        this.editDoc(d => d.clips.splice(index, 1));
+        delete this.proj.fields[clip.id];
+        this.sel = Math.min(this.sel, Math.max(0, doc.clips.length - 2));
+        this.markDirty();
+        this.render();
+    }
+
+    // ---------- LoRAs ----------
+
+    loraKey(name) {
+        return `${name}`.replace(/\.(safetensors|ckpt|pt|bin|gguf)$/i, '').toLowerCase();
+    }
+
+    async loadLoras() {
+        if (this.loras) {
+            return this.loras;
+        }
+        let d = await this.request('ListModels', { path: '', depth: 20, subtype: 'LoRA', sortBy: 'Name', allowRemote: true, sortReverse: false, dataImages: true });
+        this.loras = { folders: (d.folders || []).slice().sort((a, b) => a.localeCompare(b)), files: d.files || [] };
+        for (let f of this.loras.files) {
+            if (f.preview_image && !f.preview_image.includes('placeholder')) {
+                this.loraPreviews[this.loraKey(f.name)] = f.preview_image;
+            }
+        }
+        return this.loras;
+    }
+
+    async openLoraPicker(stageIndex) {
+        let list;
+        try {
+            list = await this.loadLoras();
+        }
+        catch (e) {
+            this.fail(`VS panel: the LoRA list could not be read: ${e.message}`);
+            return;
+        }
+        let folder = localStorage.getItem('vsp_lorafolder') || '';
+        if (folder && !list.folders.includes(folder)) {
+            folder = '';
+        }
+        let pop = this.popup(`<span style="font-weight:600">Add LoRA to stage S${stageIndex}</span><input type="text" class="vsp-lsearch" placeholder="search name or title" style="max-width:320px">`,
+            `<div class="pmain"><div class="vsp-folders"></div><div class="pb"></div></div>`);
+        let folders = pop.querySelector('.vsp-folders'), grid = pop.querySelector('.pb'), search = pop.querySelector('.vsp-lsearch');
+        let fill = () => {
+            folders.innerHTML = ['', ...list.folders].map(f => `<span data-f="${this.esc(f)}" class="${f == folder ? 'on' : ''}">${f ? this.esc(f) : '(all)'}</span>`).join('');
+            let words = search.value.toLowerCase().split(/\s+/).filter(w => w);
+            let shown = list.files.filter(f => (!folder || f.name.startsWith(folder + '/')) && words.every(w => `${f.name} ${f.title || ''}`.toLowerCase().includes(w)));
+            grid.innerHTML = shown.slice(0, 400).map((f, i) => `<div class="vsp-lcard" data-i="${list.files.indexOf(f)}">`
+                + (this.loraPreviews[this.loraKey(f.name)] ? `<img src="${this.loraPreviews[this.loraKey(f.name)]}" loading="lazy">` : `<img alt="">`)
+                + `<div>${this.esc(f.title || this.baseName(f.name))}<small>${this.esc(this.loraKey(f.name))}</small></div></div>`).join('')
+                + (shown.length > 400 ? `<div class="vsp-hint">${shown.length - 400} more - search to narrow</div>` : '');
+        };
+        folders.addEventListener('click', e => {
+            let span = e.target.closest('span[data-f]');
+            if (span) {
+                folder = span.dataset.f;
+                localStorage.setItem('vsp_lorafolder', folder);
+                fill();
+            }
+        });
+        search.addEventListener('input', fill);
+        grid.addEventListener('click', e => {
+            let card = e.target.closest('.vsp-lcard');
+            if (!card) {
+                return;
+            }
+            let file = list.files[parseInt(card.dataset.i)];
+            let weight = typeof file.lora_default_weight == 'number' ? file.lora_default_weight : 1;
+            this.editDoc(doc => {
+                let stage = doc.clips[this.sel].stages[stageIndex];
+                stage.loras = stage.loras || [];
+                stage.loras.push({ name: file.name.replace(/\.(safetensors|ckpt|pt|bin|gguf)$/i, ''), weight });
+            });
+            pop.remove();
+            this.render();
+        });
+        fill();
+        search.focus();
+    }
+
+    // ---------- popups and questions ----------
+
+    popup(headHtml, bodyHtml) {
+        this.root.querySelector('.vsp-pop')?.remove();
+        let pop = document.createElement('div');
+        pop.className = 'vsp-pop';
+        pop.innerHTML = `<div class="ph">${headHtml}<span class="vsp-spacer"></span><button class="vsp-btn small vsp-popclose">Close (Esc)</button></div>${bodyHtml}`;
+        pop.querySelector('.vsp-popclose').addEventListener('click', () => pop.remove());
+        this.root.appendChild(pop);
+        return pop;
+    }
+
+    /** A question with buttons; resolves to the clicked button's text, or null on Esc/Close. */
+    ask(text, buttons) {
+        return new Promise(resolve => {
+            let pop = this.popup(`<span>${this.esc(text)}</span>`, `<div class="ph">${buttons.map(b => `<button class="vsp-btn" data-b="${this.esc(b)}">${this.esc(b)}</button>`).join('')}</div>`);
+            pop.style.inset = '35% 30% auto 30%';
+            let done = value => {
+                pop.remove();
+                resolve(value);
+            };
+            pop.querySelectorAll('[data-b]').forEach(b => b.addEventListener('click', () => done(b.dataset.b)));
+            pop.querySelector('.vsp-popclose').addEventListener('click', () => resolve(null));
+            new MutationObserver((m, obs) => {
+                if (!pop.isConnected) {
+                    obs.disconnect();
+                    resolve(null);
+                }
+            }).observe(this.root, { childList: true });
+        });
+    }
+
+    /** Unsaved changes: Save / Don't save / Cancel. Resolves true when it is fine to go on. */
+    async okToLeave() {
+        if (!this.proj.dirty) {
+            return true;
+        }
+        let answer = await this.ask(`Save the changes to ${this.proj.name || 'this project'}?`, ['Save', 'Don\'t save', 'Cancel']);
+        if (answer == 'Save') {
+            return await this.save(false);
+        }
+        return answer == 'Don\'t save';
+    }
+
+    // ---------- project files ----------
+
+    projectFile() {
+        let doc = this.readDoc();
+        let pics = this.proj.pictures;
+        let vs = JSON.parse(JSON.stringify(doc));
+        for (let clip of vs.clips) {
+            for (let ref of clip.references || []) {
+                let name = ref.uploadedMedia?.fileName;
+                let path = name && pics.find(p => this.baseName(p) == name);
+                if (path && ref.kind == 'image') {
+                    ref.vspPicture = path;
+                    ref.uploadedMedia.data = '';
+                }
+            }
+        }
+        return {
+            version: 2,
+            pictures: pics,
+            project_fields: this.proj.project_fields,
+            clips: doc.clips.map(c => this.proj.fields[c.id] || { template: this.RAW, raw: this.clipBody(doc.clips.indexOf(c)) || '' }),
+            videostages: vs,
+            prompt: this.promptInput().value
+        };
+    }
+
+    async save(askName) {
+        let name = this.proj.name;
+        if (askName || !name) {
+            let list;
+            try {
+                list = await this.request('VSPanelProjects', {});
+            }
+            catch (e) {
+                this.fail(e.message);
+                return false;
+            }
+            name = prompt(`Save as (in ${list.folder}):`, name || this.saveName());
+            if (!name) {
+                return false;
+            }
+            name = name.trim();
+            if (!name.toLowerCase().endsWith('.h3.json')) {
+                name += '.h3.json';
+            }
+            if (list.files.some(f => f.name.toLowerCase() == name.toLowerCase()) && name != this.proj.name && !confirm(`${name} already exists. Replace it?`)) {
+                return false;
+            }
+        }
+        try {
+            let d = await this.request('VSPanelSave', { name, data: JSON.stringify(this.projectFile(), null, 1) });
+            this.proj.name = d.name;
+            this.proj.dirty = false;
+            this.saveProj();
+            this.render();
+            return true;
+        }
+        catch (e) {
+            this.fail(e.message);
+            return false;
+        }
+    }
+
+    async newProject() {
+        if (!await this.okToLeave()) {
+            return;
+        }
+        this.proj = this.freshProject();
+        this.saveProj();
+        this.writeDoc({ schemaVersion: 11, clips: [] });
+        let parts = this.splitPrompt(this.promptInput().value);
+        parts.segs = parts.segs.filter(s => s.kind != 'videoclip');
+        parts.lead = parts.lead.trimEnd();
+        this.writePrompt(this.joinPrompt(parts));
+        this.sel = 0;
+        this.nextTemplate = 'first_clip';
+        this.render();
+    }
+
+    async openList() {
+        let list;
+        try {
+            list = await this.request('VSPanelProjects', {});
+        }
+        catch (e) {
+            this.fail(e.message);
+            return;
+        }
+        let pop = this.popup(`<span style="font-weight:600">Open a project</span><span class="vsp-soft">${this.esc(list.folder)}</span>`,
+            `<div class="plist">${list.files.map(f => `<div data-n="${this.esc(f.name)}"><span class="vsp-soft">${this.esc(f.modified)}</span><span>${this.esc(f.name)}</span></div>`).join('') || '<span class="vsp-soft">no project files</span>'}</div>`);
+        pop.querySelector('.plist').addEventListener('click', async e => {
+            let row = e.target.closest('[data-n]');
+            if (row) {
+                pop.remove();
+                await this.openProject(row.dataset.n);
+            }
+        });
+    }
+
+    async openProject(name) {
+        if (!await this.okToLeave()) {
+            return;
+        }
+        let file;
+        try {
+            await this.loadTemplates();
+            let d = await this.request('VSPanelOpen', { name });
+            file = JSON.parse(d.data);
+            name = d.name;
+        }
+        catch (e) {
+            this.fail(e.message);
+            return;
+        }
+        let problems = [];
+        let pictures = (file.pictures || []).map(p => this.localPath(p));
+        let fieldList = (file.clips || []).map(c => {
+            c = JSON.parse(JSON.stringify(c));
+            if (c.template != this.RAW && !this.templates[c.template]) {
+                problems.push(`template '${c.template}' not found - its clip is shown as text`);
+            }
+            return c;
+        });
+        let proj = { name, pictures, project_fields: file.project_fields || {}, fields: {}, dirty: false };
+        try {
+            if (file.videostages) {
+                let vs = file.videostages;
+                for (let clip of vs.clips || []) {
+                    let keep = [];
+                    for (let ref of clip.references || []) {
+                        if (ref.vspPicture) {
+                            let path = this.localPath(ref.vspPicture);
+                            delete ref.vspPicture;
+                            try {
+                                ref.uploadedMedia.data = await this.image(path);
+                                keep.push(ref);
+                            }
+                            catch (e) {
+                                problems.push(`reference ${path} left out: ${e.message}`);
+                            }
+                        }
+                        else {
+                            keep.push(ref);
+                        }
+                    }
+                    clip.references = keep;
+                }
+                this.writeDoc(vs);
+                this.writePrompt(file.prompt ?? this.promptInput().value);
+            }
+            else {
+                // a project from the H3 Prompt Builder: no VideoStages data - one VideoStages clip per builder clip, the first picture as every clip's reference (as the builder's videos were made)
+                this.writeDoc({ schemaVersion: 11, clips: [] });
+                let parts = this.splitPrompt(this.promptInput().value);
+                parts.segs = parts.segs.filter(s => s.kind != 'videoclip');
+                parts.lead = parts.lead.trimEnd();
+                this.writePrompt(this.joinPrompt(parts));
+                for (let i = 0; i < fieldList.length; i++) {
+                    await this.addVsClip();
+                }
+                if (pictures.length) {
+                    try {
+                        let ref = await this.referenceFor(pictures[0]);
+                        let doc = this.readDoc();
+                        doc.clips.forEach((clip, i) => clip.references = [Object.assign({}, ref, { id: `${ref.id}_${i}` })]);
+                        this.writeDoc(doc);
+                    }
+                    catch (e) {
+                        problems.push(`picture ${pictures[0]} not set as reference: ${e.message}`);
+                    }
+                }
+            }
+            let doc = this.readDoc();
+            doc.clips.forEach((clip, i) => {
+                if (fieldList[i]) {
+                    proj.fields[clip.id] = fieldList[i];
+                }
+            });
+            this.proj = proj;
+            if (!file.videostages) {
+                doc.clips.forEach((clip, i) => this.writeClip(i));
+                this.proj.dirty = false;
+            }
+            this.saveProj();
+        }
+        catch (e) {
+            problems.push(e.message);
+        }
+        this.sel = 0;
+        this.render();
+        if (problems.length) {
+            this.fail(`VS panel, opening ${name}:\n` + problems.join('\n'));
+        }
+    }
+
+    /** Pic Box 'Use as reference' (owner 2026-12-22: "it sends the pic and me to the now open panel with the pic there"). No project or an
+     * empty one: a new project, the picture in the project pictures AND as Clip 0's reference. A project open: the picture only joins the pictures. */
+    async useAsReference(path) {
+        if (!this.dataInput()) {
+            this.fail('Pic box: this Swarm page has no VideoStages.');
+            return;
+        }
+        path = this.localPath(path);
+        let doc;
+        try {
+            doc = this.readDoc();
+        }
+        catch (e) {
+            this.fail(`VS panel: VideoStages' data could not be read (${e.message}).`);
+            return;
+        }
+        this.open();
+        if (doc.clips.length == 0 && this.proj.pictures.length == 0) {
+            this.proj = this.freshProject();
+            this.proj.pictures = [path];
+            this.saveProj();
+            await this.addClip('first_clip');
+            await this.setReference(0, path);
+        }
+        else if (!this.proj.pictures.includes(path)) {
+            this.proj.pictures.push(path);
+            this.markDirty();
+            this.render();
+        }
+    }
+
+    // ---------- open / close ----------
+
+    open() {
+        if (!this.dataInput()) {
+            this.fail('VS panel: this Swarm page has no VideoStages.');
+            return;
+        }
+        this.root.classList.add('show');
+        this.render();
+        this.loadTemplates().then(() => this.render(), e => this.fail(`VS panel: ${e.message}`));
+        if (!this.loras) {
+            this.loadLoras().then(() => this.render(), e => this.fail(`VS panel: the LoRA list could not be read: ${e.message}`));
+        }
+    }
+
+    close() {
+        this.keepBoxHeights();
+        this.root.classList.remove('show');
+    }
+
+    isOpen() {
+        return this.root?.classList.contains('show');
+    }
+
+    toggle() {
+        this.isOpen() ? this.close() : this.open();
+    }
+
+    // ---------- rendering ----------
+
+    projLabel() {
+        let name = this.proj.name || '(not saved yet)';
+        return this.esc(name) + (this.proj.dirty ? ' <span class="vsp-dirty">● unsaved</span>' : '');
+    }
+
+    fold(id, name, sum, body, open = true, extra = '', unused = false) {
+        let isOpen = this.folds[id] ?? open;
+        return `<div class="vsp-fold${isOpen ? '' : ' closed'}${unused ? ' unused' : ''}" data-fold="${id}"><div class="fh"><span class="arrow">${isOpen ? '▾' : '▸'}</span>`
+            + `<span class="name">${name}</span><span class="sum">${this.esc(sum)}</span><span class="hacts">${extra}</span></div><div class="fb">${body}</div></div>`;
+    }
+
+    opts(list, current) {
+        let values = list.map(o => typeof o == 'string' ? { v: o, l: o } : o);
+        if (current !== undefined && current !== null && !values.some(o => o.v == current)) {
+            values.unshift({ v: current, l: current === '' ? '' : `${current} (not in the list)` });
+        }
+        return values.map(o => `<option value="${this.esc(o.v)}"${o.v == current ? ' selected' : ''}>${this.esc(o.l)}</option>`).join('');
+    }
+
+    selectOptions(id) {
+        return [...(document.getElementById(id)?.options || [])].map(o => ({ v: o.value, l: o.label || o.value }));
+    }
+
+    videoModels() {
+        let full = (typeof coreModelMap != 'undefined' && coreModelMap['Stable-Diffusion']) || [];
+        let values = (getParamById('videomodel')?.values || []);
+        return values.map(v => full.find(f => f.startsWith(v + '.')) || v);
+    }
+
+    outputSeconds(doc) {
+        let text = document.getElementById('videostages-editor')?.textContent || '';
+        let m = text.match(/([\d.]+)\s*s output/);
+        return m ? `${m[1]} s output` : `${doc.clips.reduce((s, c) => s + (c.duration || 0), 0)} s of clips`;
+    }
+
+    clipCard(clip, i, doc) {
+        let f = this.proj.fields[clip.id];
+        let text = f ? (f.template == this.RAW ? f.raw : (f.values?.action || '')) : (this.clipBody(i) || '');
+        let shot = f && f.template != this.RAW ? [f.values?.shot, f.values?.angle].filter(x => x).join(' ') : '';
+        let hue = typeof clip.hue == 'number' ? `hsl(${clip.hue} 60% 55%)` : '#7855e1';
+        return `<div class="vsp-clip${i == this.sel ? ' sel' : ''}${clip.skipped ? ' skipped' : ''}" data-clip="${i}" style="--hue:${hue}">`
+            + `<span class="vsp-x x" data-delclip="${i}" title="Delete clip">✕</span><span class="n">${i}</span>`
+            + `<div class="meta">${(clip.stages || []).length} stage · ${clip.duration} s · ${this.esc(f ? f.template : 'no fields')}${clip.skipped ? ' · skipped' : ''}</div>`
+            + `<div class="ptxt">${this.esc([shot, text].filter(x => x).join(' · ').replace(/\s+/g, ' ')) || '&nbsp;'}</div></div>`;
+    }
+
+    picsHtml() {
+        return this.proj.pictures.map((p, i) => `<div class="vsp-pic" title="${this.esc(p)}"><img data-pic="${this.esc(p)}" alt=""><span class="vsp-x" data-delpic="${i}" title="Remove from the project">✕</span>`
+            + `<div>${this.esc(this.baseName(p))}</div></div>`).join('') || '<span class="vsp-hint">none yet - Pic Box "Use as reference", or Add…</span>';
+    }
+
+    fieldInput(fl, f, clipId) {
+        let vals = f.values || {};
+        let id = `vsp_fld_${fl.name}`;
+        if (fl.kind == 'camera') {
+            let pick = (key, list) => `<select data-val="${key}">${this.opts(['', ...list, { v: '\u0001', l: 'type own…' }], vals[key] ?? '')}</select>`;
+            return `<div class="vsp-f full"><label>Camera</label><div class="vsp-camera3">${pick('camera', this.choices.camera || [])}${pick('amplitude', this.choices.amplitude || [])}${pick('speed', this.choices.speed || [])}</div></div>`;
+        }
+        let value = fl.project ? (this.proj.project_fields[fl.name] ?? fl.def) : (vals[fl.name] ?? fl.def);
+        let label = fl.name[0].toUpperCase() + fl.name.substring(1) + (fl.project ? ' (project)' : '');
+        let data = fl.project ? `data-pval="${fl.name}"` : `data-val="${fl.name}"`;
+        if (fl.kind == 'choice') {
+            return `<div class="vsp-f"><label for="${id}">${label}</label><select id="${id}" ${data}>${this.opts(['', ...this.choices[fl.name], { v: '\u0001', l: 'type own…' }], value)}</select></div>`;
+        }
+        if (fl.name == 'action') {
+            return `<div class="vsp-f full"><label for="${id}">${label}</label><textarea id="${id}" rows="4" ${data} data-box="${clipId}:action">${this.esc(value)}</textarea></div>`;
+        }
+        return `<div class="vsp-f${['subjects', 'kept', 'sound'].includes(fl.name) ? ' full' : ''}"><label for="${id}">${label}</label><input type="text" id="${id}" ${data} value="${this.esc(value)}"></div>`;
+    }
+
+    promptSection(clip, i) {
+        let f = this.proj.fields[clip.id];
+        let body = this.clipBody(i);
+        let tmplOpts = [...this.TEMPLATES, { v: this.RAW, l: 'text (no fields)' }];
+        if (!f) {
+            let txt = body ?? '';
+            let inner = `<div class="vsp-hint">This clip has no panel fields (made in VideoStages, or before the panel). Its prompt as text - or pick a template to fill fields instead.</div>`
+                + `<div class="vsp-grid"><div class="vsp-f"><label>Template</label><select data-tmpl="1">${this.opts(['', ...tmplOpts], '')}</select></div></div>`
+                + `<div class="vsp-f full"><label>Clip prompt</label><textarea rows="10" data-raw="1" data-box="${clip.id}:raw">${this.esc(txt)}</textarea></div>`;
+            return this.fold('prompt', `Prompt · Clip ${i}`, 'text', inner);
+        }
+        let rendered = this.renderClip(f);
+        let outside = body !== null && body != rendered.trim();
+        let inner = `<div class="vsp-grid"><div class="vsp-f"><label>Template</label><select data-tmpl="1">${this.opts(tmplOpts, f.template)}</select></div></div>`;
+        if (f.template == this.RAW) {
+            inner += `<div class="vsp-f full"><label>Clip prompt</label><textarea rows="10" data-raw="1" data-box="${clip.id}:raw">${this.esc(f.raw || '')}</textarea></div>`;
+        }
+        else {
+            let text = this.templates[f.template] || '';
+            inner += `<div class="vsp-grid" style="margin-top:6px">${this.fieldsOf(text).map(fl => this.fieldInput(fl, f, clip.id)).join('')}</div>`;
+            if (outside) {
+                inner += `<div class="vsp-warn">This clip's prompt was changed outside the panel (VideoStages or Swarm's prompt box). The next field change here writes the fields' text over it.</div>`;
+            }
+            inner += `<div class="vsp-f full" style="margin-top:6px"><label>Clip prompt as it goes to Swarm</label><textarea readonly rows="6" data-box="${clip.id}:final">${this.esc(rendered)}</textarea></div>`;
+        }
+        let sum = f.template == this.RAW ? 'text' : `${f.template} · ${[f.values?.shot, f.values?.angle].filter(x => x).join(' ')}`;
+        return this.fold('prompt', `Prompt · Clip ${i}`, sum, inner);
+    }
+
+    joinSection(clip, i, doc) {
+        if (i >= doc.clips.length - 1) {
+            return '';
+        }
+        let mode = clip.boundaryOut || 'cut';
+        let inner = `<div class="vsp-grid"><div class="vsp-f"><label>Join to Clip ${i + 1}</label><select data-clip-key="boundaryOut">${this.opts(['cut', 'continue', 'crossfade'], mode)}</select></div>`
+            + `<div class="vsp-f"><label>Overlap (frames)</label><input type="number" min="0" step="1" data-clip-key="boundaryOutOverlap" data-num="1" value="${clip.boundaryOutOverlap ?? 0}"></div>`
+            + `<div class="vsp-f chk"><input type="checkbox" id="vsp_carry" data-clip-key="boundaryOutCarryAudio"${clip.boundaryOutCarryAudio ? ' checked' : ''}><label for="vsp_carry">Carry audio</label></div></div>`;
+        return this.fold('join', `Join → Clip ${i + 1}`, `${mode}${mode == 'cut' ? '' : ' · ' + (clip.boundaryOutOverlap ?? 0) + ' f'}`, inner);
+    }
+
+    clipSettings(clip, i) {
+        let inner = `<div class="vsp-grid">`
+            + `<div class="vsp-f"><label>Duration (s)</label><input type="number" min="0.1" step="0.1" data-clip-key="duration" data-num="1" value="${clip.duration}"></div>`
+            + `<div class="vsp-f"><label>Reference resize</label><select data-clip-key="refFraming">${this.opts([{ v: 'crop', l: 'Crop' }, { v: 'stretch', l: 'Stretch' }, { v: 'fit', l: 'Fit (black padding)' }, { v: 'fit-green', l: 'Fit (green padding)' }], clip.refFraming)}</select></div>`
+            + `<div class="vsp-f"><label>Reference image size</label><select data-clip-key="h3ReferenceImageSize">${this.opts([{ v: 'match', l: 'Match generation' }, { v: 'max', l: 'Max' }], clip.h3ReferenceImageSize)}</select></div>`
+            + `<div class="vsp-f"><label>Text encoder</label><select data-clip-key="h3TextEncoder">${this.opts([{ v: 'default', l: 'Default' }, { v: '8b', l: '8B' }, { v: '4b', l: '4B' }], clip.h3TextEncoder)}</select></div>`
+            + `<div class="vsp-f chk"><input type="checkbox" id="vsp_skip" data-clip-key="skipped"${clip.skipped ? ' checked' : ''}><label for="vsp_skip">Skip clip</label></div>`
+            + `<div class="vsp-f chk"><input type="checkbox" id="vsp_seedvr" data-clip-key="useSeedVr"${clip.useSeedVr ? ' checked' : ''}><label for="vsp_seedvr">Use SeedVR</label></div>`
+            + `<div class="vsp-f chk"><input type="checkbox" id="vsp_custom" data-clip-key="customSteps"${clip.customSteps ? ' checked' : ''}><label for="vsp_custom">Custom steps</label></div></div>`;
+        return this.fold('clipset', 'Clip settings', `${clip.duration} s · ${clip.refFraming} · ${clip.customSteps ? 'custom' : 'normal'} steps`, inner);
+    }
+
+    stagesSection(clip) {
+        let models = this.videoModels();
+        let samplers = this.selectOptions('input_sampler'), schedulers = this.selectOptions('input_scheduler'), ups = this.selectOptions('input_refinerupscalemethod');
+        let inner = (clip.stages || []).map((s, si) => {
+            let loras = (s.loras || []).map((l, li) => {
+                let prev = this.loraPreviews[this.loraKey(l.name)];
+                return `<div class="vsp-lora">${prev ? `<img class="vsp-thumb" src="${prev}">` : `<div class="vsp-thumb"></div>`}`
+                    + `<div class="vsp-lname">${this.esc(this.baseName(l.name))}<small>${this.esc(l.name)}</small></div>`
+                    + `<input type="number" step="0.05" data-lora="${si}:${li}" value="${l.weight}"><span class="vsp-x" data-dellora="${si}:${li}" title="Remove">✕</span></div>`;
+            }).join('');
+            let num = (key, label, step) => `<div class="vsp-f"><label>${label}</label><input type="number" step="${step}" data-stage="${si}" data-skey="${key}" value="${s[key] ?? ''}"></div>`;
+            return `<div class="vsp-stage"><div class="st">Stage S${si}<span class="vsp-soft">${this.esc(this.baseName(s.model || ''))}</span><span class="vsp-spacer"></span>`
+                + `<label class="vsp-soft"><input type="checkbox" data-stage="${si}" data-skey="skipped"${s.skipped ? ' checked' : ''}> skip</label>`
+                + ((clip.stages.length > 1) ? `<span class="vsp-x" data-delstage="${si}" title="Delete stage">✕</span>` : '') + `</div>`
+                + `<div class="vsp-grid"><div class="vsp-f full"><label>Model</label><select data-stage="${si}" data-skey="model">${this.opts(models, s.model)}</select></div>`
+                + num('steps', 'Steps', 1) + num('cfgScale', 'CFG scale', 0.1)
+                + `<div class="vsp-f"><label>Sampler</label><select data-stage="${si}" data-skey="sampler">${this.opts(samplers, s.sampler)}</select></div>`
+                + `<div class="vsp-f"><label>Scheduler</label><select data-stage="${si}" data-skey="scheduler">${this.opts(schedulers, s.scheduler)}</select></div>`
+                + num('control', 'Control', 0.05) + num('upscale', 'Upscale', 0.05)
+                + `<div class="vsp-f"><label>Upscale method</label><select data-stage="${si}" data-skey="upscaleMethod">${this.opts(ups, s.upscaleMethod)}</select></div>`
+                + num('h3AttentionWindowSeconds', 'Attention window (s)', 0.5) + `</div>`
+                + `<div class="vsp-hint" style="margin-top:6px">LoRAs</div>${loras || '<div class="vsp-hint">none</div>'}`
+                + `<button class="vsp-btn small" data-addlora="${si}" style="margin-top:6px">+ Add LoRA</button></div>`;
+        }).join('');
+        let sum = (clip.stages || []).map((s, si) => `S${si}: ${this.baseName(s.model || '')} · ${s.steps} steps · CFG ${s.cfgScale} · ${(s.loras || []).length} LoRA`).join(' | ');
+        return this.fold('stages', `Stages · ${(clip.stages || []).length}`, sum, inner, true, `<button class="vsp-btn small" data-addstage="1">+ Add stage</button>`);
+    }
+
+    refsSection(clip) {
+        let refs = clip.references || [];
+        let inner = refs.map((r, ri) => {
+            let img = r.kind == 'image' && r.uploadedMedia?.data ? `<img src="${r.uploadedMedia.data}">` : `<div class="vsp-thumb" style="width:120px;height:68px"></div>`;
+            return `<div class="vsp-ref">${img}<div><b>&lt;${r.kind == 'image' ? 'Picture' : r.kind == 'video' ? 'Video' : 'Audio'} ${ri + 1}&gt;</b> · ${this.esc(r.source)}`
+                + `<div class="vsp-soft">${this.esc(r.uploadedMedia?.fileName || '')}</div></div><span class="vsp-x" data-delref="${ri}" title="Remove">✕</span></div>`;
+        }).join('') || '<div class="vsp-hint">none</div>';
+        inner += `<button class="vsp-btn small" data-pickpic="1" style="margin-top:6px">Pick from project pictures</button>`;
+        return this.fold('refs', `References · ${refs.length}`, refs.map(r => r.uploadedMedia?.fileName || r.source).join(', '), inner);
+    }
+
+    /** Sections the panel shows folded, with what is set; editing them is in VideoStages' own tab until the panel's next step. */
+    otherSections(clip, i, doc) {
+        let promptText = this.promptInput()?.value || '';
+        let windows = (promptText.match(new RegExp(`<videoclip\\[${i}\\]:[^>]+>`, 'g')) || []).length;
+        let item = (id, name, sum) => this.fold(id, name, sum, `<div class="vsp-hint">Editing ${name} comes with the panel's next step - until then in VideoStages' own tab.</div>`
+            + `<button class="vsp-btn small" data-vstab="1" style="margin-top:6px">Open VideoStages' tab</button>`, false, '', true);
+        return item('kf', 'Keyframes', `${(clip.keyframes || []).length} set`)
+            + item('src', 'Source video', clip.initVideo ? (clip.initVideo.fileName || 'set') : 'none')
+            + item('audio', 'Audio', `${clip.audioSource || ''}${clip.uploadedAudio ? ' · ' + (clip.uploadedAudio.fileName || 'upload') : ''}`)
+            + item('retake', 'Retake', clip.retake ? `${clip.retake.startSeconds}-${clip.retake.startSeconds + clip.retake.lengthSeconds} s` : 'none')
+            + item('relay', 'Relay prompts', `${windows} set`)
+            + item('iclora', 'IC-LoRAs', `${(clip.icLoras || []).length} set`)
+            + item('refmods', 'RefMods', `${(clip.h3RefMods || []).length} set`);
+    }
+
+    globalSections(doc) {
+        let item = (id, name, sum) => this.fold(id, name, sum, `<div class="vsp-hint">Editing ${name} comes with the panel's next step - until then in VideoStages' own tab.</div>`
+            + `<button class="vsp-btn small" data-vstab="1" style="margin-top:6px">Open VideoStages' tab</button>`, false, '', true);
+        return item('voices', 'Voices', `${(doc.voices || []).length} set`)
+            + item('output', 'Output settings', doc.width ? `${doc.width}×${doc.height} · ${doc.fps} fps` : 'from Swarm\'s own settings')
+            + item('vsset', 'VideoStages settings', '');
+    }
+
+    render() {
+        if (!this.isOpen()) {
+            return;
+        }
+        let active = document.activeElement;
+        if (active && this.root.contains(active) && active.matches('input, textarea, select')) {
+            this.renderPending = true;
+            return;
+        }
+        this.renderPending = false;
+        let doc;
+        try {
+            doc = this.readDoc();
+        }
+        catch (e) {
+            this.root.innerHTML = `<div class="vsp-head"><span class="vsp-title">VS Panel</span><span class="vsp-warn">VideoStages' data could not be read: ${this.esc(e.message)}</span><span class="vsp-spacer"></span><button class="vsp-btn" data-close="1">Close (Esc)</button></div>`;
+            this.wire();
+            return;
+        }
+        this.keepBoxHeights();
+        let scroll = [...this.root.querySelectorAll('.vsp-col')].map(c => c.scrollTop);
+        this.sel = Math.max(0, Math.min(this.sel, doc.clips.length - 1));
+        let clip = doc.clips[this.sel];
+        let toggle = document.getElementById('input_group_content_videostages_toggle');
+        let next = this.nextTemplate || (doc.clips.length ? 'next_clip' : 'first_clip');
+        let clips = doc.clips.map((c, i) => (i ? `<div class="vsp-join">↓ ${this.esc(doc.clips[i - 1].boundaryOut || 'cut')}${doc.clips[i - 1].boundaryOut && doc.clips[i - 1].boundaryOut != 'cut' ? ' ' + (doc.clips[i - 1].boundaryOutOverlap ?? 0) + ' f' : ''} ↓</div>` : '') + this.clipCard(c, i, doc)).join('');
+        let left = this.cols.left || 330, mid = this.cols.mid || 640;
+        this.root.innerHTML = `<div class="vsp-head"><span class="vsp-title">VS Panel</span>`
+            + `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle?.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>`
+            + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button>`
+            + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
+            + `<span class="vsp-spacer"></span><button class="vsp-btn em big" data-act="generate">Generate</button><button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
+            + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
+            + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button></div>`
+            + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
+            + `<button class="vsp-btn small" data-act="addpics" style="margin-top:6px">Add…</button><div class="vsp-paste"><textarea rows="3" placeholder="Picture paths, one per line"></textarea><button class="vsp-btn small" data-act="addpaths">Add these</button></div></div>`
+            + `<div class="vsp-grip" data-grip="left"></div>`
+            + `<div class="vsp-col" style="width:${mid}px;flex:none">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel}</h3>${this.promptSection(clip, this.sel)}${this.joinSection(clip, this.sel, doc)}` : '<div class="vsp-hint">Add a clip to start.</div>') + `</div>`
+            + `<div class="vsp-grip" data-grip="mid"></div>`
+            + `<div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel} settings</h3>${this.clipSettings(clip, this.sel)}${this.stagesSection(clip)}${this.refsSection(clip)}${this.otherSections(clip, this.sel, doc)}` : '')
+            + `<h3 class="vsp-colhead" style="margin-top:16px">For all clips</h3>${this.globalSections(doc)}</div></div>`;
+        this.root.querySelectorAll('.vsp-col').forEach((c, i) => c.scrollTop = scroll[i] || 0);
+        this.wire();
+    }
+
+    /** Keeps every text box's height (per clip) before the panel is drawn again - the ResizeObserver alone can miss a resize. */
+    keepBoxHeights() {
+        let changed = false;
+        this.root.querySelectorAll('textarea[data-box]').forEach(box => {
+            if (box.offsetHeight > 0 && this.boxh[box.dataset.box] != box.offsetHeight) {
+                this.boxh[box.dataset.box] = box.offsetHeight;
+                changed = true;
+            }
+        });
+        if (changed) {
+            this.saveJson('vsp_boxh', this.boxh);
+        }
+    }
+
+    // ---------- events ----------
+
+    wire() {
+        let root = this.root;
+        root.querySelectorAll('[data-pic]').forEach(img => this.image(img.dataset.pic).then(src => img.src = src, e => img.alt = e.message));
+        root.querySelectorAll('textarea[data-box]').forEach(box => {
+            let h = this.boxh[box.dataset.box];
+            if (h) {
+                box.style.height = `${h}px`;
+            }
+            new ResizeObserver(() => {
+                if (box.isConnected && box.offsetHeight > 0 && this.boxh[box.dataset.box] != box.offsetHeight) {
+                    this.boxh[box.dataset.box] = box.offsetHeight;
+                    this.saveJson('vsp_boxh', this.boxh);
+                }
+            }).observe(box);
+        });
+        root.querySelectorAll('.vsp-grip').forEach(grip => grip.addEventListener('mousedown', e => this.startDrag(e, grip)));
+    }
+
+    startDrag(e, grip) {
+        e.preventDefault();
+        let col = grip.previousElementSibling;
+        let startX = e.clientX, startW = col.offsetWidth;
+        grip.classList.add('drag');
+        let move = ev => col.style.width = `${Math.max(180, startW + ev.clientX - startX)}px`;
+        let up = () => {
+            document.removeEventListener('mousemove', move);
+            document.removeEventListener('mouseup', up);
+            grip.classList.remove('drag');
+            this.cols[grip.dataset.grip] = col.offsetWidth;
+            this.saveJson('vsp_cols', this.cols);
+        };
+        document.addEventListener('mousemove', move);
+        document.addEventListener('mouseup', up);
+    }
+
+    onClick(e) {
+        let t = e.target;
+        let fh = t.closest('.vsp-fold > .fh');
+        if (fh && !t.closest('button')) {
+            let fold = fh.parentElement;
+            let open = fold.classList.toggle('closed') == false;
+            this.folds[fold.dataset.fold] = open;
+            fh.querySelector('.arrow').textContent = open ? '▾' : '▸';
+            this.saveJson('vsp_folds', this.folds);
+            return;
+        }
+        if (t.closest('[data-close]')) {
+            this.close();
+            return;
+        }
+        let del = t.closest('[data-delclip]');
+        if (del) {
+            e.stopPropagation();
+            this.deleteClip(parseInt(del.dataset.delclip));
+            return;
+        }
+        let card = t.closest('[data-clip]');
+        if (card) {
+            this.sel = parseInt(card.dataset.clip);
+            this.render();
+            return;
+        }
+        let act = t.closest('[data-act]')?.dataset.act;
+        if (act == 'new') this.newProject();
+        else if (act == 'open') this.openList();
+        else if (act == 'save') this.save(false);
+        else if (act == 'saveas') this.save(true);
+        else if (act == 'generate') document.getElementById('alt_generate_button')?.click();
+        else if (act == 'addclip') {
+            let pick = this.root.querySelector('[data-nexttmpl]').value;
+            this.nextTemplate = null;
+            this.addClip(pick);
+        }
+        else if (act == 'addpics') this.root.querySelector('.vsp-paste').classList.toggle('show');
+        else if (act == 'addpaths') this.addPaths(this.root.querySelector('.vsp-paste textarea').value);
+        if (act) {
+            return;
+        }
+        let x;
+        if ((x = t.closest('[data-delpic]'))) {
+            this.proj.pictures.splice(parseInt(x.dataset.delpic), 1);
+            this.markDirty();
+            this.render();
+        }
+        else if ((x = t.closest('[data-dellora]'))) {
+            let [si, li] = x.dataset.dellora.split(':').map(n => parseInt(n));
+            this.editDoc(doc => doc.clips[this.sel].stages[si].loras.splice(li, 1));
+            this.render();
+        }
+        else if ((x = t.closest('[data-addlora]'))) {
+            this.openLoraPicker(parseInt(x.dataset.addlora));
+        }
+        else if ((x = t.closest('[data-delstage]'))) {
+            let si = parseInt(x.dataset.delstage);
+            if (confirm(`Delete stage S${si} of Clip ${this.sel}?`)) {
+                this.editDoc(doc => doc.clips[this.sel].stages.splice(si, 1));
+                this.render();
+            }
+        }
+        else if (t.closest('[data-addstage]')) {
+            this.editDoc(doc => {
+                let stages = doc.clips[this.sel].stages;
+                let copy = JSON.parse(JSON.stringify(stages[stages.length - 1]));
+                copy.id = `stage_${this.sel}_${Date.now()}`;
+                stages.push(copy);
+            });
+            this.render();
+        }
+        else if ((x = t.closest('[data-delref]'))) {
+            this.editDoc(doc => doc.clips[this.sel].references.splice(parseInt(x.dataset.delref), 1));
+            this.render();
+        }
+        else if (t.closest('[data-pickpic]')) {
+            this.pickPicture();
+        }
+        else if (t.closest('[data-vstab]')) {
+            this.close();
+            document.querySelector('a[href="#VideoStages-Timeline-Tab"]')?.click();
+        }
+    }
+
+    pickPicture() {
+        if (!this.proj.pictures.length) {
+            this.fail('VS panel: the project has no pictures yet (Pic Box "Use as reference", or Add… under Project pictures).');
+            return;
+        }
+        let pop = this.popup(`<span style="font-weight:600">Picture for Clip ${this.sel}</span>`, `<div class="pb">${this.proj.pictures.map((p, i) => `<div class="vsp-lcard" data-i="${i}"><img data-pic="${this.esc(p)}" style="object-fit:contain"><div>${this.esc(this.baseName(p))}</div></div>`).join('')}</div>`);
+        pop.querySelectorAll('[data-pic]').forEach(img => this.image(img.dataset.pic).then(src => img.src = src, e => img.alt = e.message));
+        pop.querySelector('.pb').addEventListener('click', e => {
+            let card = e.target.closest('[data-i]');
+            if (card) {
+                pop.remove();
+                this.setReference(this.sel, this.proj.pictures[parseInt(card.dataset.i)]);
+            }
+        });
+    }
+
+    async addPaths(text) {
+        let paths = text.split('\n').map(p => p.trim()).filter(p => p).map(p => this.localPath(p));
+        let bad = [];
+        for (let p of paths) {
+            try {
+                await this.image(p);
+                if (!this.proj.pictures.includes(p)) {
+                    this.proj.pictures.push(p);
+                }
+            }
+            catch (e) {
+                bad.push(e.message);
+            }
+        }
+        this.markDirty();
+        this.render();
+        if (bad.length) {
+            this.fail(bad.join('\n'));
+        }
+    }
+
+    onChange(e) {
+        let t = e.target;
+        if (t.dataset.enable) {
+            let toggle = document.getElementById('input_group_content_videostages_toggle');
+            if (toggle && toggle.checked != t.checked) {
+                toggle.click();
+            }
+            return;
+        }
+        if (t.dataset.nexttmpl) {
+            this.nextTemplate = t.value;
+            return;
+        }
+        let doc = this.readDoc();
+        let clip = doc.clips[this.sel];
+        if (!clip) {
+            return;
+        }
+        let f = this.proj.fields[clip.id];
+        if (t.tagName == 'SELECT' && t.value == '\u0001') {
+            let own = prompt('Your own text:', '');
+            if (own === null) {
+                this.render();
+                return;
+            }
+            t.insertAdjacentHTML('beforeend', `<option>${this.esc(own)}</option>`);
+            t.value = own;
+        }
+        if (t.dataset.tmpl) {
+            this.changeTemplate(clip, t.value);
+            return;
+        }
+        if (t.dataset.raw) {
+            if (!f) {
+                f = this.proj.fields[clip.id] = { template: this.RAW, values: {}, raw: '' };
+            }
+            f.raw = t.value;
+            this.writeClip(this.sel);
+            return;
+        }
+        if (t.dataset.val !== undefined && f) {
+            f.values = f.values || {};
+            f.values[t.dataset.val] = t.value;
+            this.writeClip(this.sel);
+            this.refreshFinal(f);
+            return;
+        }
+        if (t.dataset.pval !== undefined) {
+            this.proj.project_fields[t.dataset.pval] = t.value;
+            doc.clips.forEach((c, i) => this.writeClip(i));
+            this.refreshFinal(f);
+            return;
+        }
+        if (t.dataset.clipKey) {
+            let key = t.dataset.clipKey;
+            let value = t.type == 'checkbox' ? t.checked : t.dataset.num ? parseFloat(t.value) : t.value;
+            if (typeof value == 'number' && isNaN(value)) {
+                this.fail(`VS panel: '${t.value}' is not a number.`);
+                return;
+            }
+            this.editDoc(d => d.clips[this.sel][key] = value);
+            this.render();
+            return;
+        }
+        if (t.dataset.skey) {
+            let si = parseInt(t.dataset.stage), key = t.dataset.skey;
+            let value = t.type == 'checkbox' ? t.checked : t.type == 'number' ? parseFloat(t.value) : t.value;
+            if (typeof value == 'number' && isNaN(value)) {
+                this.fail(`VS panel: '${t.value}' is not a number.`);
+                return;
+            }
+            this.editDoc(d => d.clips[this.sel].stages[si][key] = value);
+            this.render();
+            return;
+        }
+        if (t.dataset.lora) {
+            let [si, li] = t.dataset.lora.split(':').map(n => parseInt(n));
+            let value = parseFloat(t.value);
+            if (isNaN(value)) {
+                this.fail(`VS panel: '${t.value}' is not a number.`);
+                return;
+            }
+            this.editDoc(d => d.clips[this.sel].stages[si].loras[li].weight = value);
+        }
+    }
+
+    refreshFinal(f) {
+        let box = this.root.querySelector('textarea[readonly][data-box]');
+        if (box && f) {
+            box.value = this.renderClip(f);
+        }
+        this.root.querySelector('.vsp-warn')?.remove();
+    }
+
+    async changeTemplate(clip, template) {
+        let f = this.proj.fields[clip.id];
+        if (!template) {
+            this.render();
+            return;
+        }
+        let hadText = f ? (f.template == this.RAW ? (f.raw || '').trim() : '') : (this.clipBody(this.sel) || '').trim();
+        if (template != this.RAW && hadText && !confirm('The clip\'s prompt text is replaced by the template\'s fields. Go on?')) {
+            this.render();
+            return;
+        }
+        await this.loadTemplates();
+        let doc = this.readDoc();
+        let previous = this.sel > 0 ? this.proj.fields[doc.clips[this.sel - 1].id] : null;
+        let fresh = this.newFields(template, previous);
+        if (template == this.RAW) {
+            fresh.raw = f ? this.renderClip(f) : (this.clipBody(this.sel) || '');
+        }
+        else if (f && f.template != this.RAW) {
+            for (let key of Object.keys(fresh.values)) {
+                if (f.values?.[key] !== undefined) {
+                    fresh.values[key] = f.values[key];
+                }
+            }
+        }
+        this.proj.fields[clip.id] = fresh;
+        this.writeClip(this.sel);
+        this.render();
+    }
+
+    // ---------- start ----------
+
+    start() {
+        this.root = document.createElement('div');
+        this.root.id = 'vsp';
+        document.body.appendChild(this.root);
+        this.root.addEventListener('click', e => this.onClick(e));
+        this.root.addEventListener('change', e => this.onChange(e));
+        this.root.addEventListener('focusout', () => setTimeout(() => {
+            if (this.renderPending) {
+                this.render();
+            }
+        }, 0));
+        this.root.addEventListener('keydown', e => {
+            if (e.key != 'Escape' && e.key != 'F8') {
+                e.stopPropagation();
+            }
+        });
+        document.addEventListener('keydown', e => {
+            if (e.key == 'F8' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                this.toggle();
+            }
+            else if (e.key == 'Escape' && this.isOpen()) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                let pop = this.root.querySelector('.vsp-pop');
+                pop ? pop.remove() : this.close();
+            }
+        }, true);
+        let watch = () => {
+            let data = this.dataInput(), promptBox = this.promptInput();
+            if (!data || !promptBox) {
+                setTimeout(watch, 500);
+                return;
+            }
+            let outside = () => {
+                if (!this.own && this.isOpen()) {
+                    clearTimeout(this.outsideTimer);
+                    this.outsideTimer = setTimeout(() => this.render(), 150);
+                }
+            };
+            data.addEventListener('change', outside);
+            promptBox.addEventListener('change', outside);
+        };
+        watch();
+        let addButton = () => {
+            let link = document.querySelector('a[href="#VideoStages-Timeline-Tab"]');
+            if (!link) {
+                setTimeout(addButton, 500);
+                return;
+            }
+            let item = document.createElement('li');
+            item.className = 'nav-item';
+            item.innerHTML = `<a class="nav-link vsp-openbtn" title="Open the VS panel (F8)">VS Panel</a>`;
+            item.querySelector('a').addEventListener('click', e => {
+                e.preventDefault();
+                this.open();
+            });
+            link.closest('li').after(item);
+        };
+        addButton();
+    }
+}
+
+let vsPanel = new VSPanelUI();
+sessionReadyCallbacks.push(() => vsPanel.start());

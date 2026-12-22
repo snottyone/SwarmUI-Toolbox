@@ -1,0 +1,80 @@
+/* VS panel: full-page panel over Swarm that edits VideoStages (layout = mockup A, three columns). Everything scoped under #vsp. */
+#vsp { position: fixed; inset: 0; z-index: 1040; display: none; flex-direction: column; background: var(--background, #161616); color: var(--text, #E4E4E4); font-size: 14px; }
+#vsp.show { display: flex; }
+#vsp * { box-sizing: border-box; }
+#vsp .vsp-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--background-panel, #202020); border-bottom: 1px solid var(--light-border, #3f3f46); flex-wrap: wrap; }
+#vsp .vsp-title { font-weight: 700; font-size: 16px; margin-right: 6px; }
+#vsp .vsp-sep { width: 1px; align-self: stretch; background: var(--light-border, #3f3f46); margin: 0 4px; }
+#vsp .vsp-soft { color: var(--text-soft, #aaa); font-size: 13px; }
+#vsp .vsp-dirty { color: #e0b060; }
+#vsp .vsp-spacer { flex: 1; }
+#vsp .vsp-btn { background: var(--button-background, #4b4b4b); color: #fff; border: 1px solid var(--light-border, #3f3f46); border-radius: 5px; padding: 3px 10px; cursor: pointer; font: inherit; font-size: 13px; }
+#vsp .vsp-btn:hover { filter: brightness(1.25); }
+#vsp .vsp-btn.em { background: var(--emphasis, #7855e1); border-color: var(--emphasis, #7855e1); }
+#vsp .vsp-btn.big { font-size: 15px; padding: 6px 22px; font-weight: 700; }
+#vsp .vsp-btn.small { padding: 1px 7px; font-size: 12px; }
+#vsp .vsp-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-soft, #aaa); cursor: pointer; }
+#vsp .vsp-cols { flex: 1; min-height: 0; display: flex; }
+#vsp .vsp-col { min-height: 0; min-width: 0; overflow: auto; padding: 10px; }
+#vsp .vsp-grip { flex: none; width: 6px; cursor: col-resize; background: var(--light-border, #3f3f46); opacity: .5; }
+#vsp .vsp-grip:hover, #vsp .vsp-grip.drag { opacity: 1; background: var(--emphasis, #7855e1); }
+#vsp h3.vsp-colhead { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-soft, #aaa); font-weight: 600; }
+#vsp .vsp-clip { border: 1px solid var(--light-border, #3f3f46); border-left: 4px solid var(--hue, #7855e1); border-radius: 6px; padding: 6px 8px; background: #222226; cursor: pointer; }
+#vsp .vsp-clip.sel { background: color-mix(in srgb, var(--emphasis, #7855e1) 22%, #222226); border-color: var(--emphasis, #7855e1); border-left-color: var(--hue); }
+#vsp .vsp-clip.skipped { opacity: .55; }
+#vsp .vsp-clip .n { font-size: 20px; font-weight: 700; float: left; margin-right: 8px; line-height: 1.1; }
+#vsp .vsp-clip .meta { font-size: 12px; color: var(--text-soft, #aaa); }
+#vsp .vsp-clip .ptxt { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; clear: both; margin-top: 2px; }
+#vsp .vsp-clip .x { float: right; }
+#vsp .vsp-join { text-align: center; font-size: 12px; color: #c9b8ff; margin: 3px 0; }
+#vsp .vsp-addrow { display: flex; gap: 6px; margin-top: 8px; }
+#vsp .vsp-addrow select { flex: 1; }
+#vsp .vsp-fold { border: 1px solid var(--light-border, #3f3f46); border-radius: 6px; margin-bottom: 8px; background: var(--background-panel, #202020); }
+#vsp .vsp-fold > .fh { display: flex; align-items: center; gap: 8px; padding: 6px 10px; cursor: pointer; user-select: none; }
+#vsp .vsp-fold > .fh .arrow { width: 12px; color: var(--text-soft, #aaa); }
+#vsp .vsp-fold > .fh .name { font-weight: 600; white-space: nowrap; }
+#vsp .vsp-fold > .fh .sum { color: var(--text-soft, #aaa); font-size: 12px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#vsp .vsp-fold > .fh .hacts { display: flex; gap: 6px; }
+#vsp .vsp-fold > .fb { padding: 4px 10px 10px; }
+#vsp .vsp-fold.closed > .fb { display: none; }
+#vsp .vsp-fold.unused > .fh .name { color: var(--text-soft, #aaa); font-weight: 500; }
+#vsp .vsp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 12px; align-items: end; }
+#vsp .vsp-f { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#vsp .vsp-f.full { grid-column: 1 / -1; }
+#vsp .vsp-f label { font-size: 12px; color: var(--text-soft, #aaa); margin: 0; }
+#vsp .vsp-f.chk { flex-direction: row; align-items: center; gap: 6px; padding-bottom: 4px; }
+#vsp select, #vsp input[type=text], #vsp input[type=number], #vsp textarea { background: #2a2a2e; color: var(--text, #E4E4E4); border: 1px solid var(--light-border, #3f3f46); border-radius: 4px; padding: 3px 6px; font: inherit; font-size: 13px; min-width: 0; width: 100%; }
+#vsp input[type=checkbox] { width: auto; accent-color: var(--emphasis, #7855e1); }
+#vsp textarea { resize: vertical; font-family: Consolas, monospace; font-size: 13px; }
+#vsp textarea[readonly] { color: #cfcfcf; background: #1a1a1d; }
+#vsp .vsp-camera3 { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px; }
+#vsp .vsp-hint { font-size: 12px; color: var(--text-soft, #aaa); }
+#vsp .vsp-warn { font-size: 12px; color: #e0b060; margin: 4px 0; }
+#vsp .vsp-stage { border: 1px solid #34343a; border-radius: 5px; padding: 6px 8px; margin-top: 6px; }
+#vsp .vsp-stage .st { font-weight: 600; margin-bottom: 4px; display: flex; gap: 8px; align-items: center; }
+#vsp .vsp-lora { display: grid; grid-template-columns: 44px 1fr 70px 24px; gap: 8px; align-items: center; padding: 3px 0; border-bottom: 1px solid #2c2c30; }
+#vsp .vsp-thumb { width: 44px; height: 44px; border-radius: 4px; background: #2a2a40; object-fit: cover; display: block; }
+#vsp .vsp-lname { font-size: 13px; word-break: break-all; } #vsp .vsp-lname small { display: block; color: var(--text-soft, #aaa); font-size: 11px; }
+#vsp .vsp-x { color: #c77; cursor: pointer; text-align: center; }
+#vsp .vsp-ref { display: grid; grid-template-columns: 120px 1fr auto; gap: 10px; align-items: center; padding: 4px 0; }
+#vsp .vsp-ref img { width: 120px; height: 68px; object-fit: contain; background: #111; border-radius: 4px; }
+#vsp .vsp-pics { display: flex; gap: 8px; flex-wrap: wrap; }
+#vsp .vsp-pic { width: 140px; position: relative; } #vsp .vsp-pic img { width: 140px; height: 80px; object-fit: contain; background: #111; border-radius: 4px; display: block; }
+#vsp .vsp-pic div { font-size: 11px; color: var(--text-soft, #aaa); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#vsp .vsp-pic .vsp-x { position: absolute; top: 2px; right: 4px; background: #000a; border-radius: 3px; padding: 0 4px; }
+#vsp .vsp-pop { position: fixed; inset: 8% 12%; background: var(--background-panel, #202020); border: 1px solid var(--emphasis-soft, #665694); border-radius: 8px; box-shadow: 0 10px 40px #000a; display: flex; flex-direction: column; z-index: 1050; }
+#vsp .vsp-pop .ph { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--light-border, #3f3f46); }
+#vsp .vsp-pop .pmain { flex: 1; min-height: 0; display: flex; }
+#vsp .vsp-pop .pb { flex: 1; overflow: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; align-content: start; }
+#vsp .vsp-pop .plist { flex: 1; overflow: auto; padding: 8px 12px; }
+#vsp .vsp-pop .plist div { padding: 4px 8px; border-radius: 4px; cursor: pointer; display: flex; gap: 12px; }
+#vsp .vsp-pop .plist div:hover { background: var(--emphasis-soft, #665694); }
+#vsp .vsp-lcard { border: 1px solid var(--light-border, #3f3f46); border-radius: 6px; overflow: hidden; cursor: pointer; background: #222226; }
+#vsp .vsp-lcard:hover { border-color: var(--emphasis, #7855e1); }
+#vsp .vsp-lcard img { width: 100%; height: 140px; object-fit: cover; display: block; background: #2a2a40; }
+#vsp .vsp-lcard div { padding: 4px 6px; font-size: 12px; word-break: break-all; }
+#vsp .vsp-lcard div small { display: block; color: var(--text-soft, #aaa); }
+#vsp .vsp-folders { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-right: 1px solid var(--light-border, #3f3f46); min-width: 190px; overflow: auto; font-size: 13px; }
+#vsp .vsp-folders span { padding: 2px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap; } #vsp .vsp-folders span.on { background: var(--emphasis-soft, #665694); }
+#vsp .vsp-paste { margin-top: 6px; display: none; } #vsp .vsp-paste.show { display: block; }
+.vsp-openbtn { cursor: pointer; }

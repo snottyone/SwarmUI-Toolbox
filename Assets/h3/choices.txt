@@ -1,0 +1,61 @@
+# Dropdown lists for the templates. A [name] line starts a list; every line under it is one choice.
+# A marker {name} in a template whose name has a list here becomes a dropdown; {name=X} starts on X.
+# Every dropdown also has an empty choice, and you can type your own text into it.
+# {camera} is special: three dropdowns (camera, amplitude, speed) that make "The camera pushes in with small amplitude at slow speed."
+# Lines starting with # are comments.
+
+[style]
+Cinematic
+live-action
+2D-animated
+3D CG
+claymation
+watercolor
+vintage film
+
+[shot]
+extreme wide shot
+wide shot
+medium-wide shot
+medium shot
+medium close-up
+close-up
+extreme close-up
+over-the-shoulder shot
+low-angle shot
+high-angle shot
+
+[camera]
+holds a static shot
+pushes in
+pulls out
+zooms in
+zooms out
+pans left
+pans right
+trucks left
+trucks right
+tilts up
+tilts down
+pedestals up
+pedestals down
+arcs around them
+tracks them
+shakes slightly
+shakes strongly
+rolls clockwise
+rolls counterclockwise
+
+[amplitude]
+with small amplitude
+with large amplitude
+
+[speed]
+at slow speed
+at fast speed
+
+[retention]
+fully_preserved
+partially_preserved
+attribute_transfer
+weak_reference

@@ -1,0 +1,141 @@
+using Newtonsoft.Json.Linq;
+using SwarmUI.Accounts;
+using SwarmUI.Core;
+using SwarmUI.Media;
+using SwarmUI.Utils;
+using SwarmUI.WebAPI;
+using System.IO;
+
+namespace ToolboxExtension;
+
+/// <summary>VS panel (a full-page panel over Swarm that edits VideoStages): project files and pictures. Projects are the H3 Prompt
+/// Builder's *.h3.json files, in the owner's folder (owner 2026-12-21: "YES!!! with pics (link to) and all"; 2026-12-22: "Keep project files").</summary>
+public static class VSPanel
+{
+    /// <summary>The project folder: Y:\#Backup AI Pics\H3 Prompts on DRIVE (Y: = \\NAS1\Daten).</summary>
+    public const string ProjectFolder = @"\\NAS1\Daten\#Backup AI Pics\H3 Prompts";
+
+    /// <summary>Ending of a project file.</summary>
+    public const string Ext = ".h3.json";
+
+    /// <summary>Registers the API calls.</summary>
+    public static void Register()
+    {
+        API.RegisterAPICall(VSPanelProjects, false, Toolbox.PermUse);
+        API.RegisterAPICall(VSPanelOpen, false, Toolbox.PermUse);
+        API.RegisterAPICall(VSPanelSave, true, Toolbox.PermUse);
+        API.RegisterAPICall(VSPanelImage, false, Toolbox.PermUse);
+    }
+
+    /// <summary>Error JSON.</summary>
+    public static JObject Error(string text)
+    {
+        return new JObject() { ["error"] = $"VS panel: {text}" };
+    }
+
+    /// <summary>The full path of a project name, or null for a name that is not a plain file name.</summary>
+    public static string ProjectPath(string name)
+    {
+        name = (name ?? "").Trim();
+        if (name.Length == 0 || name.IndexOfAny(['\\', '/', ':']) >= 0 || name.Contains(".."))
+        {
+            return null;
+        }
+        if (!name.EndsWith(Ext, StringComparison.OrdinalIgnoreCase))
+        {
+            name += Ext;
+        }
+        return Path.Combine(ProjectFolder, name);
+    }
+
+    /// <summary>API route: the project files, newest first.</summary>
+    [API.APIDescription("Lists the VS panel project files.", "\"folder\": \"...\", \"files\": [{\"name\": \"...\", \"modified\": \"...\"}]")]
+    public static async Task<JObject> VSPanelProjects(Session session)
+    {
+        try
+        {
+            if (!Directory.Exists(ProjectFolder))
+            {
+                return Error($"the project folder {ProjectFolder} cannot be reached from this Swarm's PC.");
+            }
+            JArray files = new(new DirectoryInfo(ProjectFolder).GetFiles("*" + Ext).OrderByDescending(f => f.LastWriteTime)
+                .Select(f => new JObject() { ["name"] = f.Name, ["modified"] = f.LastWriteTime.ToString("yyyy-MM-dd HH:mm") }));
+            return new JObject() { ["folder"] = ProjectFolder, ["files"] = files };
+        }
+        catch (Exception ex)
+        {
+            return Error($"could not list {ProjectFolder}: {ex.Message}");
+        }
+    }
+
+    /// <summary>API route: one project file's text.</summary>
+    [API.APIDescription("Reads a VS panel project file.", "\"name\": \"...\", \"data\": \"...\"")]
+    public static async Task<JObject> VSPanelOpen(Session session,
+        [API.APIParameter("The file name, as listed.")] string name)
+    {
+        string path = ProjectPath(name);
+        if (path is null)
+        {
+            return Error($"'{name}' is not a file name.");
+        }
+        try
+        {
+            return new JObject() { ["name"] = Path.GetFileName(path), ["data"] = File.ReadAllText(path) };
+        }
+        catch (Exception ex)
+        {
+            return Error($"could not read {path}: {ex.Message}");
+        }
+    }
+
+    /// <summary>API route: write a project file (through a .tmp file, so a failed write never leaves half a file).</summary>
+    [API.APIDescription("Writes a VS panel project file.", "\"name\": \"...\"")]
+    public static async Task<JObject> VSPanelSave(Session session,
+        [API.APIParameter("The file name; .h3.json is added when missing.")] string name,
+        [API.APIParameter("The project as JSON text.")] string data)
+    {
+        string path = ProjectPath(name);
+        if (path is null)
+        {
+            return Error($"'{name}' is not a file name.");
+        }
+        try
+        {
+            JObject.Parse(data);
+            Directory.CreateDirectory(ProjectFolder);
+            File.WriteAllText(path + ".tmp", data);
+            File.Move(path + ".tmp", path, true);
+            return new JObject() { ["name"] = Path.GetFileName(path) };
+        }
+        catch (Exception ex)
+        {
+            return Error($"could not write {path}: {ex.Message}");
+        }
+    }
+
+    /// <summary>API route: a picture file of this Swarm's PC as a data URL (project pictures, references).</summary>
+    [API.APIDescription("Returns a picture as a data URL.", "\"image\": \"data:...\"")]
+    public static async Task<JObject> VSPanelImage(Session session,
+        [API.APIParameter("The picture's full path on this Swarm's PC.")] string path)
+    {
+        path = (path ?? "").Trim().Trim('"');
+        string ext = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        if (!PicBoxData.Extensions.Contains(ext))
+        {
+            return Error($"{path} is not a picture (png, jpg, jpeg, webp).");
+        }
+        if (!File.Exists(path))
+        {
+            return Error($"{path}: file not found (from this Swarm's PC).");
+        }
+        try
+        {
+            string mime = MediaType.GetByExtension(ext)?.MimeType ?? "image/png";
+            return new JObject() { ["image"] = $"data:{mime};base64," + Convert.ToBase64String(File.ReadAllBytes(path)) };
+        }
+        catch (Exception ex)
+        {
+            return Error($"could not read {path}: {ex.Message}");
+        }
+    }
+}

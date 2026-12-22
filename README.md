@@ -89,6 +89,18 @@ Toolbox tab: a list of pictures you collect to do something with later. Each Swa
 - Columns: click a title to sort, drag a title to move the column, drag its right edge to change the width. Row height has its own slider. Layout and sort are kept.
 - Status labels (word and colour) and short names for models are set in the Toolbox Setup.
 - Remove ticked takes pictures out of the list; the files are not touched.
+- Use as reference opens the VS Panel with the picture: with no project (or an empty one) it starts a new project with the picture as Clip 0's reference; with a project open the picture joins the project pictures.
+
+## VS Panel
+
+A full-page panel over Swarm for editing VideoStages (needs the VideoStages extension). Opens with F8 or the "VS Panel" link beside VideoStages' tab; Esc or F8 closes it.
+
+- Three columns: clips and project pictures | the selected clip's H3 prompt fields and its join | the clip's settings, stages (model, sampling, LoRAs with a picture picker) and references. Drag the column edges to change their widths.
+- The prompt fields fill templates (`Assets/h3/first_clip.txt`, `next_clip.txt`, dropdown lists in `choices.txt`), the same as the H3 Prompt Builder; the result goes into Swarm's prompt as the clip's `<videoclip[n]>` section.
+- Everything is written into VideoStages' own data, so its tab and Generate see every change. New clips come from VideoStages' own "+ Add clip".
+- Projects (New, Open, Save, Save as) are `*.h3.json` files in `\\NAS1\Daten\#Backup AI Pics\H3 Prompts` - the H3 Prompt Builder's files open too.
+- Sections fold; fold state, column widths and each text box's height (per clip) are kept in the browser.
+- Keyframes, source video, audio, retake, relay prompts, IC-LoRAs, RefMods, voices, output and VideoStages settings show what is set; they are edited in VideoStages' own tab for now.
 
 ## Installation
 
