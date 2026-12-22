@@ -972,6 +972,10 @@ class VSPanelUI {
         if (fl.name == 'action') {
             return `<div class="vsp-f full"><label for="${id}">${label}</label><textarea id="${id}" rows="4" ${data} data-box="${clipId}:action">${this.esc(value)}</textarea></div>`;
         }
+        if (fl.name == 'music') {
+            // owner: "music field is a joke, NOTHING fits in there" - full width, a box that wraps, resizable like Action
+            return `<div class="vsp-f full"><label for="${id}">${label}</label><textarea id="${id}" rows="3" ${data} data-box="${clipId}:music">${this.esc(value)}</textarea></div>`;
+        }
         return `<div class="vsp-f${['subjects', 'kept', 'sound'].includes(fl.name) ? ' full' : ''}"><label for="${id}">${label}</label><input type="text" id="${id}" ${data} value="${this.esc(value)}"></div>`;
     }
 
