@@ -1203,6 +1203,12 @@ class VSPanelUI {
         return this.fold('prompt', `Prompt · Clip ${i}`, sum, inner);
     }
 
+    /** The join between two clip cards in the left column: the same list as in the Join section, for the clip above it. */
+    joinRow(clip, i) {
+        let mode = clip.boundaryOut || 'cut';
+        return `<div class="vsp-join">↓ <select data-join="${i}" title="How Clip ${i} joins Clip ${i + 1}">${this.opts(['cut', 'continue', 'crossfade'], mode)}</select>${mode == 'cut' ? '' : ' ' + (clip.boundaryOutOverlap ?? 0) + ' f'} ↓</div>`;
+    }
+
     joinSection(clip, i, doc) {
         if (i >= doc.clips.length - 1) {
             return '';
@@ -1851,7 +1857,7 @@ class VSPanelUI {
         let clip = doc.clips[this.sel];
         let toggle = document.getElementById('input_group_content_videostages_toggle');
         let next = this.nextTemplate || (doc.clips.length ? 'next_clip' : 'first_clip');
-        let clips = doc.clips.map((c, i) => (i ? `<div class="vsp-join">↓ ${this.esc(doc.clips[i - 1].boundaryOut || 'cut')}${doc.clips[i - 1].boundaryOut && doc.clips[i - 1].boundaryOut != 'cut' ? ' ' + (doc.clips[i - 1].boundaryOutOverlap ?? 0) + ' f' : ''} ↓</div>` : '') + this.clipCard(c, i, doc)).join('');
+        let clips = doc.clips.map((c, i) => (i ? this.joinRow(doc.clips[i - 1], i - 1) : '') + this.clipCard(c, i, doc)).join('');
         let left = this.cols.left || 330, mid = this.cols.mid || 640;
         this.root.innerHTML = `<div class="vsp-head"><span class="vsp-title">VS Panel</span>`
             + `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle?.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>`
@@ -2142,6 +2148,13 @@ class VSPanelUI {
         if (t.dataset.pval !== undefined) {
             this.proj.project_fields[t.dataset.pval] = t.value;
             doc.clips.forEach((c, i) => this.writeClip(i));
+            this.render(true);
+            return;
+        }
+        if (t.dataset.join) {
+            this.editDoc(d => {
+                d.clips[parseInt(t.dataset.join)].boundaryOut = t.value;
+            });
             this.render(true);
             return;
         }
