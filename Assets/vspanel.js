@@ -15,7 +15,12 @@ class VSPanelUI {
         this.RAW = '(imported text)';
         this.TEMPLATES = ['first_clip', 'next_clip'];
         this.CARRIED = ['subjects'];
-        this.DEFAULT_MODEL = 'MiniMax/MiniMax_H3_pruned_fp8_scaled_-_fl2va_pruned_fp8_scaled.safetensors';
+        // VideoStages' aspect ratios (dimensionPresets.ts): id, label, size at side length 512
+        this.ASPECTS = [['1:1', '1:1 (Square)', 512, 512], ['4:3', '4:3 (Old PC)', 576, 448], ['3:2', '3:2 (Semi-wide)', 608, 416], ['8:5', '8:5', 608, 384],
+            ['16:9', '16:9 (Standard Widescreen)', 672, 384], ['21:9', '21:9 (Ultra-Widescreen)', 768, 320], ['3:4', '3:4', 448, 576], ['2:3', '2:3 (Semi-tall)', 416, 608],
+            ['5:8', '5:8', 384, 608], ['9:16', '9:16 (Tall)', 384, 672], ['9:21', '9:21 (Ultra-Tall)', 320, 768]].map(([id, label, w, h]) => ({ id, label, w, h }));
+        this.outMode = null; // the Aspect Ratio picked in this session, as VideoStages keeps it (else worked out from the size)
+        this.DEFAULT_MODEL ='MiniMax/MiniMax_H3_pruned_fp8_scaled_-_fl2va_pruned_fp8_scaled.safetensors';
         this.MARKER = /\{(@?)([A-Za-z_][A-Za-z0-9_]*)(?:=([^}]*))?\}/g;
         this.EMPTY = '\x00';
         this.templates = {};
@@ -959,6 +964,110 @@ class VSPanelUI {
         return values.map(v => full.find(f => f.startsWith(v + '.')) || v);
     }
 
+    // ---------- output size: VideoStages' own rules (dimensionPresets.ts, dimensionSnap.ts, rootDefaults.ts, settingsPanel.ts) ----------
+
+    /** Swarm's own size, as VideoStages takes it when the timeline uses the image resolution. */
+    coreDims() {
+        let val = (...ids) => ids.map(id => document.getElementById(id)).find(e => e)?.value;
+        let num = (v, d) => { let n = parseFloat(v); return isNaN(n) ? d : n; };
+        let width = Math.max(32, Math.round(num(val('input_width', 'input_aspectratiowidth'), 1024)));
+        let height = Math.max(32, Math.round(num(val('input_height', 'input_aspectratioheight'), 1024)));
+        let ratio = (document.getElementById('input_aspectratio')?.value || '').trim();
+        let sideIn = document.getElementById('input_sidelength'), sideToggle = document.getElementById('input_sidelength_toggle');
+        let side = sideIn && (!sideToggle || sideToggle.checked) ? Math.max(32, Math.round(num(sideIn.value, 1024))) : null;
+        let dims = ratio && ratio != 'Custom' && side !== null ? this.dimsFor(ratio, side) : null;
+        return { width: dims?.width ?? width, height: dims?.height ?? height, ratio, side };
+    }
+
+    dimsFor(ratioId, side) {
+        let r = this.ASPECTS.find(a => a.id == ratioId);
+        if (!r) {
+            return null;
+        }
+        let even = v => { let f = Math.floor(v); return Math.abs(v - f - 0.5) <= Number.EPSILON * Math.abs(v) * 2 ? (f % 2 == 0 ? f : f + 1) : Math.round(v); };
+        let s = Math.max(1, isFinite(side) ? side : 1);
+        return { width: even(r.w * s / 512 / 16) * 16, height: even(r.h * s / 512 / 16) * 16 };
+    }
+
+    sideFor(ratioId, width, height) {
+        let clampSide = v => Math.min(4096, Math.max(32, v));
+        let r = this.ASPECTS.find(a => a.id == ratioId);
+        if (!r) {
+            return clampSide(Math.round(Math.sqrt(width * height) / 32) * 32);
+        }
+        let scale = Math.sqrt(Math.max(1, width) * Math.max(1, height) / (r.w * r.h));
+        return clampSide(Math.round(scale * 512 / 32) * 32);
+    }
+
+    snapDims(width, height, multiple = 32) {
+        let w = Math.max(1, isFinite(width) ? width : 1), h = Math.max(1, isFinite(height) ? height : 1);
+        let grid = Math.min(4096, Math.max(32, Math.round(isFinite(multiple) ? multiple : 0)));
+        let cl = v => Math.min(4096, Math.max(grid, v));
+        let fw = cl(Math.floor(w / grid) * grid), cw = cl(Math.ceil(w / grid) * grid), fh = cl(Math.floor(h / grid) * grid), ch = cl(Math.ceil(h / grid) * grid);
+        let score = c => Math.abs(Math.log(c.width / c.height) - Math.log(w / h)) + 0.15 * Math.abs(Math.log(c.width * c.height / (w * h)));
+        let best = null, bestScore = 0;
+        for (let c of [{ width: fw, height: fh }, { width: cw, height: fh }, { width: fw, height: ch }, { width: cw, height: ch }]) {
+            let s = score(c);
+            if (!best || s < bestScore - 1e-12 || (Math.abs(s - bestScore) <= 1e-12 && c.width * c.height > best.width * best.height)) {
+                best = c;
+                bestScore = s;
+            }
+        }
+        return best;
+    }
+
+    matchAspect(width, height, multiple) {
+        let w = Math.round(width), h = Math.round(height);
+        let exact = this.ASPECTS.find(a => { let [n, d] = a.id.split(':').map(Number); return Math.abs(w * d - h * n) < 0.5; });
+        if (exact) {
+            return exact.id;
+        }
+        for (let a of this.ASPECTS) {
+            let est = this.sideFor(a.id, w, h);
+            for (let off of [-64, -32, 0, 32, 64]) {
+                let raw = this.dimsFor(a.id, est + off);
+                let s = raw && this.snapDims(raw.width, raw.height, multiple);
+                if (s && s.width == w && s.height == h) {
+                    return a.id;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** VideoStages' own "Dimension Snap" setting (kept by VideoStages in the browser): 'disabled', 32 or 64. */
+    dimSnap() {
+        try {
+            let v = JSON.parse(localStorage.getItem('videostages.timeline.authoringSettings') || '{}').dimensionSnap;
+            return v === 32 || v === 64 ? v : 'disabled';
+        }
+        catch (e) {
+            return 'disabled';
+        }
+    }
+
+    setDimSnap(value) {
+        let all;
+        try {
+            all = JSON.parse(localStorage.getItem('videostages.timeline.authoringSettings') || '{}');
+        }
+        catch (e) {
+            all = {};
+        }
+        all.dimensionSnap = value;
+        localStorage.setItem('videostages.timeline.authoringSettings', JSON.stringify(all));
+    }
+
+    /** The grid sizes snap to: 32 for MiniMax (LTX clips can need more - VideoStages works that out itself), or the Dimension Snap. */
+    snapMultiple() {
+        let snap = this.dimSnap();
+        return snap == 'disabled' ? 32 : Math.max(32, snap);
+    }
+
+    fpsInput() {
+        return document.getElementById('input_videofps') || document.getElementById('input_videoframespersecond');
+    }
+
     outputSeconds(doc) {
         let text = document.getElementById('videostages-editor')?.textContent || '';
         let m = text.match(/([\d.]+)\s*s output/);
@@ -1052,7 +1161,7 @@ class VSPanelUI {
             + `<div class="vsp-f"><label>Text encoder</label><select data-clip-key="h3TextEncoder">${this.opts([{ v: 'default', l: 'Default' }, { v: '8b', l: '8B' }, { v: '4b', l: '4B' }], clip.h3TextEncoder)}</select></div>`
             + `<div class="vsp-f chk"><input type="checkbox" id="vsp_skip" data-clip-key="skipped"${clip.skipped ? ' checked' : ''}><label for="vsp_skip">Skip clip</label></div>`
             + `<div class="vsp-f chk"><input type="checkbox" id="vsp_seedvr" data-clip-key="useSeedVr"${clip.useSeedVr ? ' checked' : ''}><label for="vsp_seedvr">Use SeedVR</label></div>`
-            + `<div class="vsp-f chk"><input type="checkbox" id="vsp_custom" data-clip-key="customSteps"${clip.customSteps ? ' checked' : ''}><label for="vsp_custom">Custom steps</label></div></div>`;
+            + `<div class="vsp-f"><label>Step Method</label><select data-clip-key="customSteps">${this.opts([{ v: 'normal', l: 'Normal' }, { v: 'custom', l: 'Custom' }], clip.customSteps ? 'custom' : 'normal')}</select></div></div>`;
         return this.fold('clipset', 'Clip settings', `${clip.duration} s · ${clip.refFraming} · ${clip.customSteps ? 'custom' : 'normal'} steps`, inner);
     }
 
@@ -1084,7 +1193,8 @@ class VSPanelUI {
                 + num('steps', 'Steps', 1) + num('cfgScale', 'CFG scale', 0.1)
                 + `<div class="vsp-f"><label>Sampler</label><select data-stage="${si}" data-skey="sampler">${this.opts(samplers, s.sampler)}</select></div>`
                 + `<div class="vsp-f"><label>Scheduler</label><select data-stage="${si}" data-skey="scheduler">${this.opts(schedulers, s.scheduler)}</select></div>`
-                + num('h3AttentionWindowSeconds', 'Attention window (s)', 0.5)
+                // VideoStages' stagePanel.ts: Audio Only on the first stage
+                + (si == 0 ? `<div class="vsp-f chk"><input type="checkbox" id="vsp_audioonly" data-stage="0" data-skey="audioOnly"${s.audioOnly || (this.sel == 0 && clip.audioOnly) ? ' checked' : ''}><label for="vsp_audioonly">Audio Only</label></div>` : '')
                 // as VideoStages' stagePanel.ts: Control / Upscale only on a refine stage (it takes the frames of the stage before it);
                 // with Custom steps, Start/Stop at step instead of Control
                 + (this.isRefine(clip, si) ? `<div class="vsp-f full vsp-hint" style="margin-top:4px">Refinement</div>`
@@ -1092,12 +1202,27 @@ class VSPanelUI {
                     + num('upscale', 'Upscale', 0.05)
                     + `<div class="vsp-f"><label>Upscale method</label><select data-stage="${si}" data-skey="upscaleMethod">${this.opts(ups, s.upscaleMethod)}</select></div>`
                     : clip.customSteps ? num('startStep', 'Start at step', 1) + num('stopStep', 'Stop at step (0 = to the end)', 1) : '')
-                + `</div>`
+                + `</div>` + this.attentionHtml(s, si, num)
                 + `<div class="vsp-hint" style="margin-top:6px">LoRAs</div>${loras || '<div class="vsp-hint">none</div>'}`
                 + `<button class="vsp-btn small" data-addlora="${si}" style="margin-top:6px">+ Add LoRA</button></div>`;
         }).join('');
         let sum = (clip.stages || []).map((s, si) => `S${si}: ${this.baseName(s.model || '')} · ${s.steps} steps · CFG ${s.cfgScale} · ${(s.loras || []).length} LoRA`).join(' | ');
         return this.fold('stages', `Stages · ${(clip.stages || []).length}`, sum, inner, true, `<button class="vsp-btn small" data-addstage="1">+ Add stage</button>`);
+    }
+
+    /** A stage's Attention, as VideoStages' attentionSection.ts: attention backend and sparse attention, each with its own on/off
+     * switch (the lists are Swarm's own), and the attention window. */
+    attentionHtml(s, si, num) {
+        let one = (label, key, paramId) => {
+            let values = this.selectOptions(`input_${paramId}`);
+            let current = s[key] ?? values[0]?.v ?? '';
+            return `<div class="vsp-f"><label><input type="checkbox" data-stage="${si}" data-skey="${key}Enabled"${s[key + 'Enabled'] === true ? ' checked' : ''}${values.length ? '' : ' disabled'}> ${label}</label>`
+                + `<select data-stage="${si}" data-skey="${key}"${s[key + 'Enabled'] === true ? '' : ' class="vsp-off"'}>${this.opts(values, current)}</select></div>`;
+        };
+        return `<div class="vsp-hint" style="margin-top:6px">Attention</div><div class="vsp-grid">`
+            + one('Model attention backend', 'modelAttentionBackend', 'modelattentionbackend')
+            + one('Use sparse attention', 'useSparseAttention', 'usesparseattention')
+            + num('h3AttentionWindowSeconds', 'Attention window (s)', 0.5) + `</div>`;
     }
 
     refsSection(clip) {
@@ -1137,8 +1262,103 @@ class VSPanelUI {
         let item = (id, name, sum) => this.fold(id, name, sum, `<div class="vsp-hint">Editing ${name} comes with the panel's next step - until then in VideoStages' own tab.</div>`
             + `<button class="vsp-btn small" data-vstab="1" style="margin-top:6px">Open VideoStages' tab</button>`, false, '', true);
         return item('voices', 'Voices', `${(doc.voices || []).length} set`)
-            + item('output', 'Output settings', doc.width ? `${doc.width}×${doc.height} · ${doc.fps} fps` : 'from Swarm\'s own settings')
+            + this.outputSection(doc)
             + item('vsset', 'VideoStages settings', '');
+    }
+
+    /** Output size and FPS for the whole video, as VideoStages' settings panel: Aspect Ratio (Swarm's image size, a ratio with a
+     * side length, or a custom width and height), Dimension Snap, FPS (that is Swarm's own Video FPS). */
+    outputSection(doc) {
+        let core = this.coreDims();
+        let multiple = this.snapMultiple();
+        let explicit = doc.width >= 32 && doc.height >= 32;
+        let mode = this.outMode ?? (!explicit ? 'inherit' : (this.matchAspect(doc.width, doc.height, multiple) ?? 'custom'));
+        let snap = this.dimSnap();
+        let fpsIn = this.fpsInput();
+        let fps = Math.max(1, Math.round(parseFloat(fpsIn?.value) || 24));
+        let ratioOpts = [{ v: 'inherit', l: `Use image resolution (${core.width}×${core.height})` }, ...this.ASPECTS.map(a => ({ v: a.id, l: a.label })), { v: 'custom', l: 'Custom' }];
+        let inner = `<div class="vsp-grid"><div class="vsp-f"><label>Aspect Ratio</label><select data-out="ratio">${this.opts(ratioOpts, mode)}</select></div>`
+            + `<div class="vsp-f"><label>Dimension Snap</label><select data-out="snap">${this.opts([{ v: 'disabled', l: 'Disabled' }, { v: '32', l: 'Multiples of 32' }, { v: '64', l: 'Multiples of 64' }], `${snap}`)}</select></div>`;
+        let size;
+        if (mode == 'custom') {
+            size = { width: doc.width || core.width, height: doc.height || core.height };
+            inner += `<div class="vsp-f"><label>Width</label><input type="number" min="32" max="4096" step="32" data-out="width" value="${size.width}"></div>`
+                + `<div class="vsp-f"><label>Height</label><input type="number" min="32" max="4096" step="32" data-out="height" value="${size.height}"></div>`;
+        }
+        else if (mode != 'inherit') {
+            let side = explicit ? this.sideFor(mode, doc.width, doc.height) : Math.min(4096, Math.max(32, core.side ?? this.sideFor(core.ratio, core.width, core.height)));
+            size = explicit ? { width: doc.width, height: doc.height } : this.snapDims(...Object.values(this.dimsFor(mode, side)), multiple);
+            inner += `<div class="vsp-f"><label>Side Length <span class="vsp-soft">${size.width} × ${size.height}</span></label><input type="number" min="32" max="4096" step="32" data-out="side" value="${side}"></div>`;
+        }
+        else {
+            size = core;
+        }
+        inner += `<div class="vsp-f"><label>FPS</label><input type="number" min="1" max="120" step="1" data-out="fps" value="${fps}"${fpsIn ? '' : ' disabled title="no Video FPS parameter in Swarm"'}></div></div>`
+            + `<div class="vsp-hint" style="margin-top:4px">FPS is Swarm's own Video FPS - changing it here changes it there.</div>`;
+        let label = mode == 'inherit' ? 'image resolution' : mode == 'custom' ? 'custom' : mode;
+        return this.fold('output', 'Output settings', `${label} · ${size.width}×${size.height} · ${fps} fps`, inner, false);
+    }
+
+    /** A change in the Output settings: written as VideoStages writes it (width/height in its data only when not following Swarm). */
+    changeOutput(key, value) {
+        let core = this.coreDims();
+        let multiple = this.snapMultiple();
+        if (key == 'fps') {
+            let n = Math.min(120, Math.max(1, Math.round(parseFloat(value))));
+            let input = this.fpsInput();
+            if (!input || isNaN(n)) {
+                this.fail(isNaN(n) ? `VS panel: '${value}' is not a number.` : 'VS panel: Swarm has no Video FPS parameter to set.');
+                return;
+            }
+            input.value = `${n}`;
+            triggerChangeFor(input);
+            this.render(true);
+            return;
+        }
+        if (key == 'snap') {
+            this.setDimSnap(value == '32' ? 32 : value == '64' ? 64 : 'disabled');
+            this.render(true);
+            return;
+        }
+        let doc = this.readDoc();
+        let explicit = doc.width >= 32 && doc.height >= 32;
+        let cur = explicit ? { width: doc.width, height: doc.height } : { width: core.width, height: core.height };
+        let set = dims => this.editDoc(d => { d.width = dims.width; d.height = dims.height; });
+        if (key == 'ratio') {
+            this.outMode = value;
+            if (value == 'inherit') {
+                this.editDoc(d => { delete d.width; delete d.height; });
+            }
+            else if (value == 'custom') {
+                set(this.snapDims(cur.width, cur.height, multiple));
+            }
+            else {
+                let side = core.side ?? this.sideFor(core.ratio, core.width, core.height);
+                let raw = this.dimsFor(value, side) || cur;
+                set(this.snapDims(raw.width, raw.height, multiple));
+            }
+        }
+        else {
+            let n = Math.round(parseFloat(value));
+            if (isNaN(n)) {
+                this.fail(`VS panel: '${value}' is not a number.`);
+                return;
+            }
+            n = Math.min(4096, Math.max(32, n));
+            if (key == 'side') {
+                let mode = this.outMode ?? this.matchAspect(cur.width, cur.height, multiple);
+                let raw = this.dimsFor(mode, n);
+                if (!raw) {
+                    this.fail('VS panel: pick an Aspect Ratio first.');
+                    return;
+                }
+                set(this.snapDims(raw.width, raw.height, multiple));
+            }
+            else {
+                set(this.snapDims(key == 'width' ? n : cur.width, key == 'height' ? n : cur.height, multiple));
+            }
+        }
+        this.render(true);
     }
 
     /** Draws the panel. A redraw caused from outside waits while a panel field has the focus (typing is not cut off); a redraw after
@@ -1386,6 +1606,10 @@ class VSPanelUI {
             this.nextTemplate = t.value;
             return;
         }
+        if (t.dataset.out) {
+            this.changeOutput(t.dataset.out, t.value);
+            return;
+        }
         let doc = this.readDoc();
         let clip = doc.clips[this.sel];
         if (!clip) {
@@ -1433,6 +1657,9 @@ class VSPanelUI {
                 this.fail(`VS panel: '${t.value}' is not a number.`);
                 return;
             }
+            if (key == 'customSteps') {
+                value = value == 'custom' || undefined; // VideoStages' Step Method (clipBasics.ts): Normal / Custom
+            }
             this.editDoc(d => {
                 d.clips[this.sel][key] = value;
                 if (key == 'duration') {
@@ -1449,7 +1676,29 @@ class VSPanelUI {
                 this.fail(`VS panel: '${t.value}' is not a number.`);
                 return;
             }
-            this.editDoc(d => d.clips[this.sel].stages[si][key] = value);
+            this.editDoc(d => {
+                let c = d.clips[this.sel], stage = c.stages[si];
+                if (key == 'audioOnly') {
+                    // as VideoStages: the old clip-wide flag of the first clip is cleared, the stage keeps it (or drops it)
+                    if (this.sel == 0 && c.audioOnly === true) {
+                        c.audioOnly = false;
+                    }
+                    stage.audioOnly = value || undefined;
+                }
+                else if (key == 'modelAttentionBackendEnabled' || key == 'useSparseAttentionEnabled') {
+                    let base = key.replace(/Enabled$/, '');
+                    stage[key] = value;
+                    stage[base] = this.root.querySelector(`select[data-stage="${si}"][data-skey="${base}"]`)?.value ?? stage[base];
+                }
+                else if (key == 'modelAttentionBackend' || key == 'useSparseAttention') {
+                    // as VideoStages: picking a value switches it on
+                    stage[key] = value;
+                    stage[key + 'Enabled'] = true;
+                }
+                else {
+                    stage[key] = value;
+                }
+            });
             this.render(true);
             return;
         }
