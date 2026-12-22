@@ -482,6 +482,9 @@ class VSPanelUI {
             for (let stage of clip.stages || []) {
                 if (!/^MiniMax\//i.test(stage.model || '')) {
                     stage.model = model; // as the panel's model dropdown: VideoStages works out the rest from the name
+                    // the clip was made for the other model (LTX: 8) - VideoStages' overlap default for MiniMax H3
+                    // (MiniMaxArchitectureModule.cs, Continue) is 39. Owner: "39 is the default, just not in yours"
+                    clip.boundaryOutOverlap = 39;
                 }
                 // owner 2026-12-22: "Yes, Euler / Beta" - as the model: the clip before it, else Euler / Beta
                 stage.sampler = prev?.sampler || 'euler';
