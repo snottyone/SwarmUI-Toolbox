@@ -691,6 +691,19 @@ class VSPanelUI {
                 }
                 return true;
             });
+            // keyframe pictures: kept as the project picture's path, like references
+            (clip.keyframes || []).forEach((k, ki) => {
+                let name = k.uploadedImage?.fileName;
+                let path = name && pics.find(p => this.baseName(p) == name);
+                if (path) {
+                    k.vspPicture = path;
+                    k.uploadedImage.data = '';
+                }
+                else if (`${k.uploadedImage?.data || ''}`.startsWith('vst-browser-media:')) {
+                    this.saveProblems.push(`Clip ${ci}: keyframe ${ki} picture ${name || ''} is not a project picture - saved without its picture`);
+                    k.uploadedImage = null;
+                }
+            });
         });
         return {
             version: 2,
@@ -825,6 +838,19 @@ class VSPanelUI {
                         }
                     }
                     clip.references = keep;
+                    for (let [ki, k] of (clip.keyframes || []).entries()) {
+                        if (k.vspPicture) {
+                            let path = this.localPath(k.vspPicture);
+                            delete k.vspPicture;
+                            try {
+                                k.uploadedImage.data = await this.image(path);
+                            }
+                            catch (e) {
+                                k.uploadedImage = null;
+                                problems.push(`keyframe ${ki} picture ${path} left out: ${e.message}`);
+                            }
+                        }
+                    }
                 }
                 this.writeDoc(vs);
                 this.writePrompt(file.prompt ?? this.promptInput().value);
@@ -1202,12 +1228,103 @@ class VSPanelUI {
                     + num('upscale', 'Upscale', 0.05)
                     + `<div class="vsp-f"><label>Upscale method</label><select data-stage="${si}" data-skey="upscaleMethod">${this.opts(ups, s.upscaleMethod)}</select></div>`
                     : clip.customSteps ? num('startStep', 'Start at step', 1) + num('stopStep', 'Stop at step (0 = to the end)', 1) : '')
-                + `</div>` + this.attentionHtml(s, si, num)
+                + `</div>` + this.keyframeStrengthsHtml(clip, s, si) + this.attentionHtml(s, si, num)
                 + `<div class="vsp-hint" style="margin-top:6px">LoRAs</div>${loras || '<div class="vsp-hint">none</div>'}`
                 + `<button class="vsp-btn small" data-addlora="${si}" style="margin-top:6px">+ Add LoRA</button></div>`;
         }).join('');
         let sum = (clip.stages || []).map((s, si) => `S${si}: ${this.baseName(s.model || '')} · ${s.steps} steps · CFG ${s.cfgScale} · ${(s.loras || []).length} LoRA`).join(' | ');
         return this.fold('stages', `Stages · ${(clip.stages || []).length}`, sum, inner, true, `<button class="vsp-btn small" data-addstage="1">+ Add stage</button>`);
+    }
+
+    /** The highest frame a keyframe can sit on (VideoStages' framesForClip; MiniMax: grid 17 from frame 5), or null for other models. */
+    keyframeMax(clip) {
+        let fps = Math.max(1, Math.round(parseFloat(this.fpsInput()?.value) || 24));
+        let intervals = Math.ceil((clip.duration || 1) * fps);
+        let minimax = (clip.stages || []).length && clip.stages.every(s => /^MiniMax\//i.test(s.model || ''));
+        return minimax ? 5 + Math.ceil(Math.max(0, intervals + 1 - 5) / 17) * 17 : null;
+    }
+
+    /** Keyframes, as VideoStages' refPanel.ts: where the picture comes from (a project picture as the upload, or the base / refiner
+     * output), the frame it is attached at, counted from the start or the end. */
+    keyframesSection(clip) {
+        let kfs = clip.keyframes || [];
+        let max = this.keyframeMax(clip);
+        let sources = [{ v: 'Base', l: 'Base Output' }, { v: 'Refiner', l: 'Refiner Output' }, { v: 'Upload', l: 'Upload (a project picture)' }];
+        let inner = kfs.map((k, ki) => {
+            let name = k.uploadedImage?.fileName || k.uploadFileName || '';
+            let data = k.uploadedImage?.data || '';
+            let path = name && this.proj.pictures.find(p => this.baseName(p) == name);
+            let img = k.source != 'Upload' ? '' : data.startsWith('data:') ? `<img src="${data}">` : path ? `<img data-pic="${this.esc(path)}" alt="">`
+                : `<div class="vsp-thumb vsp-hint" style="width:120px;height:68px;padding:4px">${name ? 'not a project picture - shown in VideoStages\' tab' : 'no picture yet'}</div>`;
+            return `<div class="vsp-ref">${img}<div style="flex:1"><b>Keyframe ${ki}</b>${name ? ` · <span class="vsp-soft">${this.esc(name)}</span>` : ''}<div class="vsp-grid">`
+                + `<div class="vsp-f"><label>Image Source</label><select data-kf="${ki}" data-kfkey="source">${this.opts(sources, k.source)}</select></div>`
+                + `<div class="vsp-f"><label>Attach at Frame${max ? ` (1-${max})` : ''}</label><input type="number" min="1"${max ? ` max="${max}"` : ''} step="1" data-kf="${ki}" data-kfkey="frame" value="${k.frame ?? 1}"></div>`
+                + `<div class="vsp-f chk"><input type="checkbox" id="vsp_kfend${ki}" data-kf="${ki}" data-kfkey="fromEnd"${k.fromEnd ? ' checked' : ''}><label for="vsp_kfend${ki}">Count from clip end</label></div></div>`
+                + (k.source == 'Upload' ? `<button class="vsp-btn small" data-kfpic="${ki}">Pick from project pictures</button>` : '')
+                + `</div><span class="vsp-x" data-delkf="${ki}" title="Remove">✕</span></div>`;
+        }).join('') || '<div class="vsp-hint">none</div>';
+        inner += `<button class="vsp-btn small" data-addkf="pic" style="margin-top:6px">+ Keyframe from project pictures</button> <button class="vsp-btn small" data-addkf="1" style="margin-top:6px">+ Keyframe</button>`;
+        let sum = kfs.map(k => `${k.uploadedImage?.fileName || k.source} @ ${k.fromEnd ? 'end-' : ''}${k.frame}`).join(', ');
+        return this.fold('kf', `Keyframes · ${kfs.length}`, sum, inner, false);
+    }
+
+    /** A keyframe's picture from a project picture: the upload, as VideoStages stores it. */
+    async keyframePicture(ki, path, add = false) {
+        let data;
+        try {
+            data = await this.image(path);
+        }
+        catch (e) {
+            this.fail(e.message);
+            return;
+        }
+        let fileName = this.baseName(path);
+        this.editDoc(d => {
+            let c = d.clips[this.sel];
+            c.keyframes = c.keyframes || [];
+            if (add) {
+                this.addKeyframe(c, { source: 'Upload', uploadFileName: fileName, uploadedImage: { data, fileName }, frame: 1, fromEnd: false });
+                return;
+            }
+            let k = c.keyframes[ki];
+            if (k) {
+                k.source = 'Upload';
+                k.uploadedImage = { data, fileName };
+                k.uploadFileName = fileName;
+            }
+        });
+        this.render(true);
+    }
+
+    /** VideoStages' appendRefToClip: the keyframe, and a strength of 0.8 for it on every stage. */
+    addKeyframe(c, k) {
+        k.id = `clip_keyframe_vsp_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+        c.keyframes = c.keyframes || [];
+        c.keyframes.push(k);
+        for (let s of c.stages || []) {
+            s.keyframeStrengths = s.keyframeStrengths || [];
+            s.keyframeStrengths.push(0.8);
+        }
+    }
+
+    /** VideoStages' removeRefAt: the keyframe and its strength on every stage. */
+    removeKeyframe(c, ki) {
+        c.keyframes.splice(ki, 1);
+        for (let s of c.stages || []) {
+            if (ki < (s.keyframeStrengths || []).length) {
+                s.keyframeStrengths.splice(ki, 1);
+            }
+        }
+    }
+
+    /** A stage's Keyframe Strengths, as VideoStages' referenceGuideSection.ts (0-1, one per keyframe). */
+    keyframeStrengthsHtml(clip, s, si) {
+        let kfs = clip.keyframes || [];
+        if (!kfs.length) {
+            return '';
+        }
+        return `<div class="vsp-hint" style="margin-top:6px">Keyframe Strengths</div><div class="vsp-grid">`
+            + kfs.map((k, ki) => `<div class="vsp-f"><label>Keyframe ${ki}</label><input type="number" min="0" max="1" step="0.1" data-kfs="${si}:${ki}" value="${(s.keyframeStrengths || [])[ki] ?? 1}"></div>`).join('') + `</div>`;
     }
 
     /** A stage's Attention, as VideoStages' attentionSection.ts: attention backend and sparse attention, each with its own on/off
@@ -1249,7 +1366,7 @@ class VSPanelUI {
         let windows = (promptText.match(new RegExp(`<videoclip\\[${i}\\]:[^>]+>`, 'g')) || []).length;
         let item = (id, name, sum) => this.fold(id, name, sum, `<div class="vsp-hint">Editing ${name} comes with the panel's next step - until then in VideoStages' own tab.</div>`
             + `<button class="vsp-btn small" data-vstab="1" style="margin-top:6px">Open VideoStages' tab</button>`, false, '', true);
-        return item('kf', 'Keyframes', `${(clip.keyframes || []).length} set`)
+        return this.keyframesSection(clip)
             + item('src', 'Source video', clip.initVideo ? (clip.initVideo.fileName || 'set') : 'none')
             + item('audio', 'Audio', `${clip.audioSource || ''}${clip.uploadedAudio ? ' · ' + (clip.uploadedAudio.fileName || 'upload') : ''}`)
             + item('retake', 'Retake', clip.retake ? `${clip.retake.startSeconds}-${clip.retake.startSeconds + clip.retake.lengthSeconds} s` : 'none')
@@ -1550,24 +1667,42 @@ class VSPanelUI {
         else if (t.closest('[data-pickpic]')) {
             this.pickPicture();
         }
+        else if ((x = t.closest('[data-addkf]'))) {
+            if (x.dataset.addkf == 'pic') {
+                this.pickPicture(`Keyframe picture for Clip ${this.sel}`, path => this.keyframePicture(-1, path, true));
+            }
+            else {
+                // VideoStages' buildDefaultRef: the refiner output at frame 1
+                this.editDoc(d => this.addKeyframe(d.clips[this.sel], { source: 'Refiner', uploadFileName: null, uploadedImage: null, frame: 1, fromEnd: false }));
+                this.render(true);
+            }
+        }
+        else if ((x = t.closest('[data-kfpic]'))) {
+            let ki = parseInt(x.dataset.kfpic);
+            this.pickPicture(`Picture for Keyframe ${ki}`, path => this.keyframePicture(ki, path));
+        }
+        else if ((x = t.closest('[data-delkf]'))) {
+            this.editDoc(d => this.removeKeyframe(d.clips[this.sel], parseInt(x.dataset.delkf)));
+            this.render(true);
+        }
         else if (t.closest('[data-vstab]')) {
             this.close();
             document.querySelector('a[href="#VideoStages-Timeline-Tab"]')?.click();
         }
     }
 
-    pickPicture() {
+    pickPicture(title = `Picture for Clip ${this.sel}`, onPick = path => this.setReference(this.sel, path)) {
         if (!this.proj.pictures.length) {
             this.fail('VS panel: the project has no pictures yet (Pic Box "Use as reference", or Add… under Project pictures).');
             return;
         }
-        let pop = this.popup(`<span style="font-weight:600">Picture for Clip ${this.sel}</span>`, `<div class="pb">${this.proj.pictures.map((p, i) => `<div class="vsp-lcard" data-i="${i}"><img data-pic="${this.esc(p)}" style="object-fit:contain"><div>${this.esc(this.baseName(p))}</div></div>`).join('')}</div>`);
+        let pop = this.popup(`<span style="font-weight:600">${this.esc(title)}</span>`,`<div class="pb">${this.proj.pictures.map((p, i) => `<div class="vsp-lcard" data-i="${i}"><img data-pic="${this.esc(p)}" style="object-fit:contain"><div>${this.esc(this.baseName(p))}</div></div>`).join('')}</div>`);
         pop.querySelectorAll('[data-pic]').forEach(img => this.image(img.dataset.pic).then(src => img.src = src, e => img.alt = e.message));
         pop.querySelector('.pb').addEventListener('click', e => {
             let card = e.target.closest('[data-i]');
             if (card) {
                 pop.remove();
-                this.setReference(this.sel, this.proj.pictures[parseInt(card.dataset.i)]);
+                onPick(this.proj.pictures[parseInt(card.dataset.i)]);
             }
         });
     }
@@ -1698,6 +1833,48 @@ class VSPanelUI {
                 else {
                     stage[key] = value;
                 }
+            });
+            this.render(true);
+            return;
+        }
+        if (t.dataset.kfkey) {
+            let ki = parseInt(t.dataset.kf), key = t.dataset.kfkey;
+            let value = t.type == 'checkbox' ? t.checked : t.value;
+            if (key == 'frame') {
+                value = Math.round(parseFloat(t.value));
+                if (isNaN(value)) {
+                    this.fail(`VS panel: '${t.value}' is not a number.`);
+                    return;
+                }
+                let max = this.keyframeMax(clip);
+                value = Math.max(1, max ? Math.min(max, value) : value);
+            }
+            this.editDoc(d => {
+                let k = d.clips[this.sel].keyframes[ki];
+                k[key] = value;
+                if (key == 'source' && value != 'Upload') {
+                    k.uploadedImage = null; // as VideoStages: only an upload keeps its picture
+                    k.uploadFileName = null;
+                }
+            });
+            this.render(true);
+            return;
+        }
+        if (t.dataset.kfs) {
+            let [si, ki] = t.dataset.kfs.split(':').map(n => parseInt(n));
+            let value = parseFloat(t.value);
+            if (isNaN(value)) {
+                this.fail(`VS panel: '${t.value}' is not a number.`);
+                return;
+            }
+            value = Math.min(1, Math.max(0, Math.round(value * 10) / 10));
+            this.editDoc(d => {
+                let s = d.clips[this.sel].stages[si];
+                s.keyframeStrengths = s.keyframeStrengths || [];
+                while (s.keyframeStrengths.length <= ki) {
+                    s.keyframeStrengths.push(1);
+                }
+                s.keyframeStrengths[ki] = value;
             });
             this.render(true);
             return;
