@@ -1463,7 +1463,9 @@ class VSPanelUI {
         this.root.id = 'vsp';
         document.body.appendChild(this.root);
         this.root.addEventListener('click', e => this.onClick(e));
-        this.root.addEventListener('change', e => this.onChange(e));
+        // capture: a real pick in a select reaches it as a NON-bubbling 'change' sent by a page script (isTrusted false) -
+        // a bubbling listener never heard it (owner: "change does not update the section")
+        this.root.addEventListener('change', e => this.onChange(e), true);
         this.root.addEventListener('focusout', () => setTimeout(() => {
             if (this.renderPending) {
                 this.render();
