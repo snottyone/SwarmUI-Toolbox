@@ -469,12 +469,16 @@ class VSPanelUI {
     minimaxModel(index) {
         this.editDoc(doc => {
             let clip = doc.clips[index];
-            let before = doc.clips[index - 1]?.stages?.[0]?.model || '';
+            let prev = doc.clips[index - 1]?.stages?.[0];
+            let before = prev?.model || '';
             let model = /^MiniMax\//i.test(before) ? before : this.DEFAULT_MODEL;
             for (let stage of clip.stages || []) {
                 if (!/^MiniMax\//i.test(stage.model || '')) {
                     stage.model = model; // as the panel's model dropdown: VideoStages works out the rest from the name
                 }
+                // owner 2026-12-22: "Yes, Euler / Beta" - as the model: the clip before it, else Euler / Beta
+                stage.sampler = prev?.sampler || 'euler';
+                stage.scheduler = prev?.scheduler || 'beta';
             }
         });
     }
