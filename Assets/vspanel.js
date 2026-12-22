@@ -620,16 +620,24 @@ class VSPanelUI {
         let doc = this.readDoc();
         let pics = this.proj.pictures;
         let vs = JSON.parse(JSON.stringify(doc));
-        for (let clip of vs.clips) {
-            for (let ref of clip.references || []) {
+        this.saveProblems = [];
+        vs.clips.forEach((clip, ci) => {
+            clip.references = (clip.references || []).filter(ref => {
                 let name = ref.uploadedMedia?.fileName;
                 let path = name && pics.find(p => this.baseName(p) == name);
                 if (path && ref.kind == 'image') {
                     ref.vspPicture = path;
                     ref.uploadedMedia.data = '';
+                    return true;
                 }
-            }
-        }
+                // VideoStages holds the upload's data only in this page (its 'vst-browser-media:' handle) - it cannot go into the file
+                if (`${ref.uploadedMedia?.data || ''}`.startsWith('vst-browser-media:')) {
+                    this.saveProblems.push(`Clip ${ci}: reference ${name || ref.source} is not a project picture - left out of the file`);
+                    return false;
+                }
+                return true;
+            });
+        });
         return {
             version: 2,
             pictures: pics,
@@ -669,6 +677,9 @@ class VSPanelUI {
             this.proj.dirty = false;
             this.saveProj();
             this.render();
+            if (this.saveProblems.length) {
+                this.fail(`VS panel, saved ${d.name}, but:\n` + this.saveProblems.join('\n'));
+            }
             return true;
         }
         catch (e) {
@@ -1023,7 +1034,14 @@ class VSPanelUI {
     refsSection(clip) {
         let refs = clip.references || [];
         let inner = refs.map((r, ri) => {
-            let img = r.kind == 'image' && r.uploadedMedia?.data ? `<img src="${r.uploadedMedia.data}">` : `<div class="vsp-thumb" style="width:120px;height:68px"></div>`;
+            // VideoStages swaps the picture data for its own handle ('vst-browser-media:...') that only it can resolve - then the
+            // picture is shown from the project picture of the same file name
+            let data = r.uploadedMedia?.data || '';
+            let path = r.uploadedMedia?.fileName && this.proj.pictures.find(p => this.baseName(p) == r.uploadedMedia.fileName);
+            let img = r.kind != 'image' ? `<div class="vsp-thumb" style="width:120px;height:68px"></div>`
+                : data.startsWith('data:') ? `<img src="${data}">`
+                : path ? `<img data-pic="${this.esc(path)}" alt="">`
+                : `<div class="vsp-thumb vsp-hint" style="width:120px;height:68px;padding:4px">not a project picture - shown in VideoStages' tab</div>`;
             return `<div class="vsp-ref">${img}<div><b>&lt;${r.kind == 'image' ? 'Picture' : r.kind == 'video' ? 'Video' : 'Audio'} ${ri + 1}&gt;</b> · ${this.esc(r.source)}`
                 + `<div class="vsp-soft">${this.esc(r.uploadedMedia?.fileName || '')}</div></div><span class="vsp-x" data-delref="${ri}" title="Remove">✕</span></div>`;
         }).join('') || '<div class="vsp-hint">none</div>';
@@ -1054,14 +1072,20 @@ class VSPanelUI {
             + item('vsset', 'VideoStages settings', '');
     }
 
-    render() {
+    /** Draws the panel. A redraw caused from outside waits while a panel field has the focus (typing is not cut off); a redraw after
+     * the panel's own change (force) happens at once and puts the focus back on the same field. */
+    render(force = false) {
         if (!this.isOpen()) {
             return;
         }
         let active = document.activeElement;
+        let focusKey = null;
         if (active && this.root.contains(active) && active.matches('input, textarea, select')) {
-            this.renderPending = true;
-            return;
+            if (!force) {
+                this.renderPending = true;
+                return;
+            }
+            focusKey = [...active.attributes].filter(a => a.name.startsWith('data-') || a.name == 'id').map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('');
         }
         this.renderPending = false;
         let doc;
@@ -1097,6 +1121,9 @@ class VSPanelUI {
             + `<h3 class="vsp-colhead" style="margin-top:16px">For all clips</h3>${this.globalSections(doc)}</div></div>`;
         this.root.querySelectorAll('.vsp-col').forEach((c, i) => c.scrollTop = scroll[i] || 0);
         this.wire();
+        if (focusKey) {
+            this.root.querySelector(focusKey)?.focus();
+        }
     }
 
     /** Keeps every text box's height (per clip) before the panel is drawn again - the ResizeObserver alone can miss a resize. */
@@ -1295,7 +1322,7 @@ class VSPanelUI {
         if (t.tagName == 'SELECT' && t.value == '\u0001') {
             let own = prompt('Your own text:', '');
             if (own === null) {
-                this.render();
+                this.render(true);
                 return;
             }
             t.insertAdjacentHTML('beforeend', `<option>${this.esc(own)}</option>`);
@@ -1317,13 +1344,13 @@ class VSPanelUI {
             f.values = f.values || {};
             f.values[t.dataset.val] = t.value;
             this.writeClip(this.sel);
-            this.refreshFinal(f);
+            this.render(true);
             return;
         }
         if (t.dataset.pval !== undefined) {
             this.proj.project_fields[t.dataset.pval] = t.value;
             doc.clips.forEach((c, i) => this.writeClip(i));
-            this.refreshFinal(f);
+            this.render(true);
             return;
         }
         if (t.dataset.clipKey) {
@@ -1334,7 +1361,7 @@ class VSPanelUI {
                 return;
             }
             this.editDoc(d => d.clips[this.sel][key] = value);
-            this.render();
+            this.render(true);
             return;
         }
         if (t.dataset.skey) {
@@ -1345,7 +1372,7 @@ class VSPanelUI {
                 return;
             }
             this.editDoc(d => d.clips[this.sel].stages[si][key] = value);
-            this.render();
+            this.render(true);
             return;
         }
         if (t.dataset.lora) {
@@ -1370,12 +1397,12 @@ class VSPanelUI {
     async changeTemplate(clip, template) {
         let f = this.proj.fields[clip.id];
         if (!template) {
-            this.render();
+            this.render(true);
             return;
         }
         let hadText = f ? (f.template == this.RAW ? (f.raw || '').trim() : '') : (this.clipBody(this.sel) || '').trim();
         if (template != this.RAW && hadText && !confirm('The clip\'s prompt text is replaced by the template\'s fields. Go on?')) {
-            this.render();
+            this.render(true);
             return;
         }
         await this.loadTemplates();
@@ -1394,7 +1421,7 @@ class VSPanelUI {
         }
         this.proj.fields[clip.id] = fresh;
         this.writeClip(this.sel);
-        this.render();
+        this.render(true);
     }
 
     // ---------- start ----------
