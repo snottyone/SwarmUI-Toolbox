@@ -713,11 +713,72 @@ class PicBoxUI {
         });
     }
 
-    /** Swarm's own full view with the whole picture and its Swarm data. */
-    bigView(item) {
+    /** Swarm's own full view with the whole picture and its Swarm data. While it shows a box picture, the arrow keys
+     * (and the toolbox's a/d) step through the box in the order shown, not through Swarm's batch/history
+     * (owner 2026-12-22: big view "skips over to the preview q and shows the last gen"). */
+    bigView(item, state = null) {
+        this.bigPath = item.path;
         genericRequest('PicBoxImage', { path: item.path }, data => {
+            if (this.bigPath != item.path) {
+                return;
+            }
             imageFullView.showImage(data.image, data.metadata || '');
+            if (state) {
+                imageFullView.pasteState(state);
+            }
+            this.bigSrc = data.image;
+            let shown = this.shown();
+            let index = shown.findIndex(i => i.path == item.path);
+            getRequiredElementById('image_fullview_modal_counter').textContent = index == -1 ? '' : `${index + 1}/${shown.length} `;
         });
+    }
+
+    /** True when Swarm's full view is showing the box picture this box opened. */
+    bigViewActive() {
+        return !!this.bigPath && imageFullView.isOpen() && imageFullView.currentSrc == this.bigSrc;
+    }
+
+    /** Next/previous box picture in the full view; wraps at the ends like Swarm's own setting 'image shifting cycles'.
+     * Returns false when the full view isn't showing a box picture (Swarm's own keys then apply). */
+    stepBig(next) {
+        if (!this.bigViewActive()) {
+            return false;
+        }
+        let shown = this.shown();
+        if (shown.length == 0) {
+            return true;
+        }
+        let index = shown.findIndex(i => i.path == this.bigPath);
+        let newIndex = index + (next ? 1 : -1);
+        if (index == -1) {
+            newIndex = 0;
+        }
+        else if (newIndex < 0 || newIndex >= shown.length) {
+            let cycle = getUserSetting('ui.imageshiftingcycles', 'true');
+            if (cycle != 'true' && cycle != 'only_arrows') {
+                return true;
+            }
+            newIndex = (newIndex + shown.length) % shown.length;
+        }
+        if (newIndex != index) {
+            this.bigView(shown[newIndex], imageFullView.copyState());
+        }
+        return true;
+    }
+
+    /** Arrow keys in the full view while it shows a box picture - runs before Swarm's own handler (capture phase). */
+    onBigKey(e) {
+        if (e.ctrlKey || e.altKey || e.metaKey || !['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(e.key)) {
+            return;
+        }
+        let target = e.target;
+        if (target && (target.tagName == 'INPUT' || target.tagName == 'TEXTAREA' || target.tagName == 'SELECT' || target.isContentEditable)) {
+            return;
+        }
+        if (this.stepBig(e.key == 'ArrowRight' || e.key == 'ArrowDown')) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        }
     }
 
     /** Puts the picture in Swarm's Init Image and switches that group on - what Swarm's own "Use As Init" button does. */
@@ -818,6 +879,7 @@ class PicBoxUI {
 
     start() {
         this.build();
+        document.addEventListener('keydown', e => this.onBigKey(e), true);
         sessionReadyCallbacks.push(() => {
             if (getRequiredElementById('toolbox_tab').classList.contains('active')) {
                 this.load();

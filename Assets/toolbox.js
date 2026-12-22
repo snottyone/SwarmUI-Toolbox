@@ -536,7 +536,9 @@ class ToolboxUI {
         e.preventDefault();
         e.stopPropagation();
         if (key == 'a' || key == 'd') {
-            shiftToNextImagePreview(key == 'd', fullView, true);
+            if (typeof picBoxUI == 'undefined' || !picBoxUI.stepBig(key == 'd')) {
+                shiftToNextImagePreview(key == 'd', fullView, true);
+            }
         }
         else if (key == 's') {
             ToolboxUI.starImage();
