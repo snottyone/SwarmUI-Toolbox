@@ -479,6 +479,27 @@ class VSPanelUI {
         });
     }
 
+    /** As VideoStages' timelineEdit.ts clampClipRefsToDuration after a duration change (owner: "Yes, like VS"): keyframes past
+     * the clip's last frame are pulled back to it. Last frame = VideoStages' framesForClip with Swarm's video FPS and the MiniMax
+     * frame grid (17, origin 5); a clip with a non-MiniMax stage only gets its frames rounded, as VideoStages does when it
+     * can't tell the grid. */
+    clampKeyframes(clip) {
+        let frames = clip.keyframes || [];
+        let fpsInput = document.getElementById('input_videofps') || document.getElementById('input_videoframespersecond');
+        let fps = Math.max(1, Math.round(parseFloat(fpsInput?.value) || 24));
+        let allMiniMax = (clip.stages || []).length && clip.stages.every(s => /^MiniMax\//i.test(s.model || ''));
+        let max = null;
+        if (allMiniMax) {
+            let grid = 17, origin = 5;
+            let intervals = Math.max(0, Math.ceil(clip.duration * fps));
+            max = Math.max(1, origin + Math.ceil(Math.max(0, intervals + 1 - origin) / grid) * grid);
+        }
+        for (let k of frames) {
+            let f = Math.max(1, Math.round(k.frame || 1));
+            k.frame = max === null ? f : Math.min(f, max);
+        }
+    }
+
     async addClip(template) {
         try {
             await this.loadTemplates();
@@ -1251,7 +1272,11 @@ class VSPanelUI {
         else if (act == 'open') this.openList();
         else if (act == 'save') this.save(false);
         else if (act == 'saveas') this.save(true);
-        else if (act == 'generate') document.getElementById('alt_generate_button')?.click();
+        else if (act == 'generate') {
+            // owner: "clicking generate should close the panel"
+            this.close();
+            document.getElementById('alt_generate_button')?.click();
+        }
         else if (act == 'addclip') {
             let pick = this.root.querySelector('[data-nexttmpl]').value;
             this.nextTemplate = null;
@@ -1402,7 +1427,12 @@ class VSPanelUI {
                 this.fail(`VS panel: '${t.value}' is not a number.`);
                 return;
             }
-            this.editDoc(d => d.clips[this.sel][key] = value);
+            this.editDoc(d => {
+                d.clips[this.sel][key] = value;
+                if (key == 'duration') {
+                    this.clampKeyframes(d.clips[this.sel]);
+                }
+            });
             this.render(true);
             return;
         }
