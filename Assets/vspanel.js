@@ -1078,6 +1078,8 @@ class VSPanelUI {
             return `<div class="vsp-stage"><div class="st">Stage S${si}<span class="vsp-soft">${this.esc(this.baseName(s.model || ''))}</span><span class="vsp-spacer"></span>`
                 + `<label class="vsp-soft"><input type="checkbox" data-stage="${si}" data-skey="skipped"${s.skipped ? ' checked' : ''}> skip</label>`
                 + ((clip.stages.length > 1) ? `<span class="vsp-x" data-delstage="${si}" title="Delete stage">✕</span>` : '') + `</div>`
+                // owner 2026-12-22: "Add the warning" - under 8 steps without a Turbo LoRA gives poor results (only a warning)
+                + ((s.steps < 8 && !(s.loras || []).some(l => /^minimax\/turbo\//i.test(l.name || ''))) ? `<div class="vsp-stepwarn" style="font-size:12px;color:#e0b060;margin:4px 0">${s.steps} steps without a LoRA from MINIMAX/Turbo - expect poor results</div>` : '')
                 + `<div class="vsp-grid"><div class="vsp-f full"><label>Model</label><select data-stage="${si}" data-skey="model">${this.opts(models, s.model)}</select></div>`
                 + num('steps', 'Steps', 1) + num('cfgScale', 'CFG scale', 0.1)
                 + `<div class="vsp-f"><label>Sampler</label><select data-stage="${si}" data-skey="sampler">${this.opts(samplers, s.sampler)}</select></div>`
