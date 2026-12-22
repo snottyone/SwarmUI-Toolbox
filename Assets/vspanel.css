@@ -65,7 +65,7 @@
 #vsp .vsp-pop { position: fixed; inset: 8% 12%; background: var(--background-panel, #202020); border: 1px solid var(--emphasis-soft, #665694); border-radius: 8px; box-shadow: 0 10px 40px #000a; display: flex; flex-direction: column; z-index: 1050; }
 #vsp .vsp-pop .ph { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--light-border, #3f3f46); }
 #vsp .vsp-pop .pmain { flex: 1; min-height: 0; display: flex; }
-#vsp .vsp-pop .pb { flex: 1; overflow: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; align-content: start; }
+#vsp .vsp-pop .pb { flex: 1; overflow: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); grid-auto-rows: max-content; gap: 10px; align-content: start; }
 #vsp .vsp-pop .plist { flex: 1; overflow: auto; padding: 8px 12px; }
 #vsp .vsp-pop .plist div { padding: 4px 8px; border-radius: 4px; cursor: pointer; display: flex; gap: 12px; }
 #vsp .vsp-pop .plist div:hover { background: var(--emphasis-soft, #665694); }

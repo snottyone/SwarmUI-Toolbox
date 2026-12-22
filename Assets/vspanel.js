@@ -544,6 +544,9 @@ class VSPanelUI {
             this.fail(`VS panel: the LoRA list could not be read: ${e.message}`);
             return;
         }
+        // a MiniMax builder: only the MINIMAX LoRA folder and its subfolders (owner: "MAYBE just show the ones we need")
+        let mm = name => /^minimax(\/|$)/i.test(name);
+        list = { folders: list.folders.filter(mm), files: list.files.filter(f => mm(f.name)) };
         let folder = localStorage.getItem('vsp_lorafolder') || '';
         if (folder && !list.folders.includes(folder)) {
             folder = '';
