@@ -1260,14 +1260,34 @@ class VSPanelUI {
         return (si >= 1 && (!fromAudio || !!clip.initVideo)) || (si == 0 && !!clip.initVideo && stage.skipped !== true && !stage.audioOnly);
     }
 
-    stagesSection(clip) {
+    /** Every stage of every clip, except stage si of the selected clip, that does not have this LoRA yet. */
+    stagesWithoutLora(doc, si, name) {
+        let stages = doc.clips.flatMap((c, ci) => (c.stages || []).filter((s, i) => ci != this.sel || i != si));
+        return stages.filter(s => !(s.loras || []).some(l => this.loraKey(l.name) == this.loraKey(name)));
+    }
+
+    /** "Add to others": the LoRA with its strength goes into all other stages of all clips; one that has it already stays as it is. */
+    addLoraToOthers(si, li) {
+        this.editDoc(doc => {
+            let lora = doc.clips[this.sel].stages[si].loras[li];
+            for (let stage of this.stagesWithoutLora(doc, si, lora.name)) {
+                stage.loras = (stage.loras || []).concat([JSON.parse(JSON.stringify(lora))]);
+            }
+        });
+        this.render(true);
+    }
+
+    stagesSection(clip, doc) {
         let models = this.videoModels();
         let samplers = this.selectOptions('input_sampler'), schedulers = this.selectOptions('input_scheduler'), ups = this.selectOptions('input_refinerupscalemethod');
         let inner = (clip.stages || []).map((s, si) => {
             let loras = (s.loras || []).map((l, li) => {
                 let prev = this.loraPreviews[this.loraKey(l.name)];
+                let others = doc.clips.reduce((n, c) => n + (c.stages || []).length, 0) - 1;
+                let missing = this.stagesWithoutLora(doc, si, l.name).length;
+                let toOthers = others < 1 ? '' : `<button class="vsp-btn small" data-loraothers="${si}:${li}" style="margin-top:3px"${missing ? '' : ' disabled'} title="${missing ? `Adds it with this strength to all other clips and stages that do not have it (${missing})` : 'All other clips and stages have it already'}">Add to others</button>`;
                 return `<div class="vsp-lora">${prev ? `<img class="vsp-thumb" src="${prev}">` : `<div class="vsp-thumb"></div>`}`
-                    + `<div class="vsp-lname">${this.esc(this.baseName(l.name))}<small>${this.esc(l.name)}</small></div>`
+                    + `<div class="vsp-lname">${this.esc(this.baseName(l.name))}<small>${this.esc(l.name)}</small>${toOthers}</div>`
                     + `<input type="number" step="0.05" data-lora="${si}:${li}" value="${l.weight}"><span class="vsp-x" data-dellora="${si}:${li}" title="Remove">✕</span></div>`;
             }).join('');
             let num = (key, label, step) => `<div class="vsp-f"><label>${label}</label><input type="number" step="${step}" data-stage="${si}" data-skey="${key}" value="${s[key] ?? ''}"></div>`;
@@ -1903,7 +1923,7 @@ class VSPanelUI {
             + `<div class="vsp-grip" data-grip="left"></div>`
             + `<div class="vsp-col" style="width:${mid}px;flex:none">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel}</h3>${this.promptSection(clip, this.sel)}${this.joinSection(clip, this.sel, doc)}` : '<div class="vsp-hint">Add a clip to start.</div>') + `</div>`
             + `<div class="vsp-grip" data-grip="mid"></div>`
-            + `<div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel} settings</h3>${this.clipSettings(clip, this.sel)}${this.stagesSection(clip)}${this.refsSection(clip, this.sel, doc)}${this.otherSections(clip, this.sel, doc)}` : '')
+            + `<div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel} settings</h3>${this.clipSettings(clip, this.sel)}${this.stagesSection(clip, doc)}${this.refsSection(clip, this.sel, doc)}${this.otherSections(clip, this.sel, doc)}` : '')
             + `<h3 class="vsp-colhead" style="margin-top:16px">For all clips</h3>${this.globalSections(doc)}</div></div>`;
         this.root.querySelectorAll('.vsp-col').forEach((c, i) => c.scrollTop = scroll[i] || 0);
         this.wire();
@@ -2043,6 +2063,10 @@ class VSPanelUI {
             let [si, li] = x.dataset.dellora.split(':').map(n => parseInt(n));
             this.editDoc(doc => doc.clips[this.sel].stages[si].loras.splice(li, 1));
             this.render();
+        }
+        else if ((x = t.closest('[data-loraothers]'))) {
+            let [si, li] = x.dataset.loraothers.split(':').map(n => parseInt(n));
+            this.addLoraToOthers(si, li);
         }
         else if ((x = t.closest('[data-addlora]'))) {
             this.openLoraPicker(parseInt(x.dataset.addlora));
