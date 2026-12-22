@@ -1832,14 +1832,22 @@ class VSPanelUI {
         if (!this.isOpen()) {
             return;
         }
+        if (this.pressed) {
+            this.heldRender = { force: force || !!this.heldRender?.force };
+            return;
+        }
+        this.heldRender = null;
         let active = document.activeElement;
-        let focusKey = null;
+        let focusKey = null, caret = null;
         if (active && this.root.contains(active) && active.matches('input, textarea, select')) {
             if (!force) {
                 this.renderPending = true;
                 return;
             }
             focusKey = [...active.attributes].filter(a => a.name.startsWith('data-') || a.name == 'id').map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('');
+            if (active.matches('textarea, input[type=text]')) {
+                caret = [active.selectionStart, active.selectionEnd, active.scrollTop];
+            }
         }
         this.renderPending = false;
         let doc;
@@ -1876,8 +1884,31 @@ class VSPanelUI {
         this.root.querySelectorAll('.vsp-col').forEach((c, i) => c.scrollTop = scroll[i] || 0);
         this.wire();
         if (focusKey) {
-            this.root.querySelector(focusKey)?.focus();
+            let field = this.root.querySelector(focusKey);
+            field?.focus();
+            if (field && caret) {
+                field.setSelectionRange(caret[0], caret[1]);
+                field.scrollTop = caret[2];
+            }
         }
+    }
+
+    /** The mouse button is up again: a redraw held back during the press happens now, after the click itself. An open select
+     * keeps it waiting until it is changed or left. */
+    release() {
+        if (!this.pressed) {
+            return;
+        }
+        this.pressed = false;
+        setTimeout(() => {
+            let held = this.heldRender;
+            if (!held || this.pressed) {
+                return;
+            }
+            this.heldRender = null;
+            let inSelect = document.activeElement?.tagName == 'SELECT' && this.root.contains(document.activeElement);
+            this.render(held.force && !inSelect);
+        }, 0);
     }
 
     /** Keeps every text box's height (per clip) before the panel is drawn again - the ResizeObserver alone can miss a resize. */
@@ -2315,10 +2346,22 @@ class VSPanelUI {
         this.root = document.createElement('div');
         this.root.id = 'vsp';
         document.body.appendChild(this.root);
+        // Leaving a changed field redraws the panel. During a mouse press that swapped the pressed button for a new one and the
+        // click was lost (owner: "i often have to click generate twice") - so no redraw between mouse down and up.
+        this.root.addEventListener('mousedown', () => this.pressed = true, true);
+        window.addEventListener('mouseup', () => this.release(), true);
+        // a mouse up the page never gets (select list, drag, outside the window)
+        window.addEventListener('mousemove', e => e.buttons == 0 && this.release(), true);
+        window.addEventListener('keydown', () => this.release(), true);
         this.root.addEventListener('click', e => this.onClick(e));
         // capture: a real pick in a select reaches it as a NON-bubbling 'change' sent by a page script (isTrusted false) -
         // a bubbling listener never heard it (owner: "change does not update the section")
-        this.root.addEventListener('change', e => this.onChange(e), true);
+        this.root.addEventListener('change', e => {
+            if (e.target.tagName == 'SELECT') {
+                this.pressed = false; // picked from its list: the press is over
+            }
+            this.onChange(e);
+        }, true);
         this.root.addEventListener('focusout', () => setTimeout(() => {
             if (this.renderPending) {
                 this.render();
