@@ -14,7 +14,7 @@ class PicBoxUI {
         /** Status filter: null = all, '' = no label, else the word. */
         this.filter = null;
         /** Column layout: order, widths, row height, sort. */
-        this.layout = { order: ['status', 'note', 'origin', 'picture', 'added', 'actions'], widths: {}, row_height: 60, sort: 'added', sort_desc: true, view: 'list', format: 'Cards' };
+        this.layout = { order: ['status', 'note', 'picture', 'added', 'actions'], widths: {}, row_height: 60, sort: 'added', sort_desc: true, view: 'list', format: 'Cards' };
         /** Column being dragged to a new place. */
         this.dragCol = null;
         /** Timer for saving the layout. */
@@ -27,8 +27,7 @@ class PicBoxUI {
         return {
             status: { title: 'Status', width: 90 },
             note: { title: 'Note', width: 300 },
-            origin: { title: 'From', width: 70 },
-            picture: { title: 'Picture', width: 200 },
+            picture: { title: 'Picture', width: 290 },
             added: { title: 'Added', width: 100 },
             actions: { title: '', width: 340 }
         };
@@ -46,7 +45,7 @@ class PicBoxUI {
     <label class="picbox-label">View <select id="picbox_view"><option value="list">List</option><option value="tiles">Tiles</option></select></label>
     <label class="picbox-label" id="picbox_rowheight_label">Row height <input type="range" class="picbox-range" id="picbox_rowheight" min="24" max="200" step="1"></label>
     <label class="picbox-label" id="picbox_format_label">Size <select id="picbox_format"><option>Cards</option><option>Small Cards</option><option>Big Cards</option><option>Thumbnails</option><option>Small Thumbnails</option><option>Big Thumbnails</option><option>Giant Thumbnails</option></select></label>
-    <label class="picbox-label" id="picbox_sort_label">Sort <select id="picbox_sort"><option value="added">Added</option><option value="status">Status</option><option value="note">Note</option><option value="origin">From</option><option value="picture">Picture</option></select></label>
+    <label class="picbox-label" id="picbox_sort_label">Sort <select id="picbox_sort"><option value="added">Added</option><option value="status">Status</option><option value="note">Note</option><option value="picture">Picture</option></select></label>
     <input type="text" id="picbox_find" class="picbox-find" placeholder="Filter..." spellcheck="false">
     <span id="picbox_chips" class="picbox-chips"></span>
     <button class="basic-button" id="picbox_reload" title="Read the list again">&#x21BB;</button>
@@ -162,6 +161,9 @@ class PicBoxUI {
                     }
                 }
                 this.layout.order = this.layout.order.filter(id => PicBoxUI.COLUMNS[id]);
+                if (!PicBoxUI.COLUMNS[this.layout.sort]) {
+                    this.layout.sort = 'added';  // the From column is gone (2026-12-22)
+                }
             }
             getRequiredElementById('picbox_rowheight').value = this.layout.row_height;
             this.loaded = true;
@@ -196,6 +198,16 @@ class PicBoxUI {
         }
     }
 
+    /** "R9 - 2026-12-09 - 14-40-35 nickname" (owner 2026-12-22): the PC the picture lives on (UNC server name up to its
+     * first '-', upper case: R9-5090 -> R9, x3d -> X3D), the date and time from the start of the file name, the model's
+     * nickname. A file name without that start shows the picture's date instead. */
+    picName(item) {
+        let pc = item.origin.split('-')[0].toUpperCase();
+        let file = item.path.split(/[\\/]/).pop();
+        let match = file.match(/^\d{4}-\d\d-\d\d - \d\d-\d\d-\d\d/);
+        return `${pc} - ${match ? match[0] : item.date} ${this.nick(item.model)}`;
+    }
+
     /** Value an item is sorted by for a column. */
     sortValue(item, id) {
         if (id == 'status') {
@@ -203,8 +215,7 @@ class PicBoxUI {
             return index < 0 ? 999 : index;
         }
         if (id == 'note') { return item.note.toLowerCase(); }
-        if (id == 'origin') { return item.origin.toLowerCase(); }
-        if (id == 'picture') { return `${item.date} ${this.nick(item.model)}`.toLowerCase(); }
+        if (id == 'picture') { return this.picName(item).toLowerCase(); }
         return item.added;
     }
 
@@ -375,9 +386,10 @@ class PicBoxUI {
                 text.className = 'model-descblock picbox-card-text';
                 let buttons = this.cell(item, 'actions');
                 buttons.className = 'picbox-tile-buttons';
-                buttons.querySelectorAll('button')[1]?.remove();
+                // the cards show the info already: no Info button (owner 2026-12-22); found by name, not position
+                [...buttons.querySelectorAll('button')].filter(b => b.textContent == 'Info').forEach(b => b.remove());
                 text.appendChild(buttons);
-                text.insertAdjacentHTML('beforeend', `<div>${tag}<b>${ToolboxUI.esc(item.note)}</b></div><div>${line}</div>` + PicBoxUI.paramsHtml(item.params));
+                text.insertAdjacentHTML('beforeend', `<div>${tag}<b>${ToolboxUI.esc(item.note)}</b></div><div>${ToolboxUI.esc(this.picName(item))}</div>` + PicBoxUI.paramsHtml(item.params));
             }
             else {
                 div.classList.add('image-block', 'image-block-legacy');
@@ -444,7 +456,8 @@ class PicBoxUI {
             cell.className = 'picbox-hcell';
             cell.draggable = true;
             let arrow = this.layout.sort == id ? (this.layout.sort_desc ? ' \u25BC' : ' \u25B2') : '';
-            cell.textContent = PicBoxUI.COLUMNS[id].title + arrow;
+            // a blank keeps an untitled header (buttons column) as tall as the others, so its drag edge can be grabbed
+            cell.textContent = (PicBoxUI.COLUMNS[id].title + arrow) || '\u00a0';
             if (id != 'actions') {
                 cell.addEventListener('click', () => {
                     if (this.layout.sort == id) {
@@ -605,11 +618,8 @@ class PicBoxUI {
             });
             span.appendChild(input);
         }
-        else if (id == 'origin') {
-            span.textContent = item.origin;
-        }
         else if (id == 'picture') {
-            span.textContent = `${item.date}  \u00b7  ${this.nick(item.model)}`;
+            span.textContent = this.picName(item);
             span.title = item.path;
         }
         else if (id == 'added') {
