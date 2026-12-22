@@ -547,17 +547,20 @@ class VSPanelUI {
         // a MiniMax builder: only the MINIMAX LoRA folder and its subfolders (owner: "MAYBE just show the ones we need")
         let mm = name => /^minimax(\/|$)/i.test(name);
         list = { folders: list.folders.filter(mm), files: list.files.filter(f => mm(f.name)) };
+        // no "(all)": each folder shows only the LoRAs directly in it (owner: "it should NOT show subfolder's content on the
+        // top level", "Remove (all)")
         let folder = localStorage.getItem('vsp_lorafolder') || '';
-        if (folder && !list.folders.includes(folder)) {
-            folder = '';
+        if (!list.folders.includes(folder)) {
+            folder = list.folders[0] || '';
         }
+        let dirOf = name => name.includes('/') ? name.substring(0, name.lastIndexOf('/')) : '';
         let pop = this.popup(`<span style="font-weight:600">Add LoRA to stage S${stageIndex}</span><input type="text" class="vsp-lsearch" placeholder="search name or title" style="max-width:320px">`,
             `<div class="pmain"><div class="vsp-folders"></div><div class="pb"></div></div>`);
         let folders = pop.querySelector('.vsp-folders'), grid = pop.querySelector('.pb'), search = pop.querySelector('.vsp-lsearch');
         let fill = () => {
-            folders.innerHTML = ['', ...list.folders].map(f => `<span data-f="${this.esc(f)}" class="${f == folder ? 'on' : ''}">${f ? this.esc(f) : '(all)'}</span>`).join('');
+            folders.innerHTML = list.folders.map(f => `<span data-f="${this.esc(f)}" class="${f == folder ? 'on' : ''}">${this.esc(f)}</span>`).join('');
             let words = search.value.toLowerCase().split(/\s+/).filter(w => w);
-            let shown = list.files.filter(f => (!folder || f.name.startsWith(folder + '/')) && words.every(w => `${f.name} ${f.title || ''}`.toLowerCase().includes(w)));
+            let shown = list.files.filter(f => dirOf(f.name).toLowerCase() == folder.toLowerCase() && words.every(w => `${f.name} ${f.title || ''}`.toLowerCase().includes(w)));
             grid.innerHTML = shown.slice(0, 400).map((f, i) => `<div class="vsp-lcard" data-i="${list.files.indexOf(f)}">`
                 + (this.loraPreviews[this.loraKey(f.name)] ? `<img src="${this.loraPreviews[this.loraKey(f.name)]}" loading="lazy">` : `<img alt="">`)
                 + `<div>${this.esc(f.title || this.baseName(f.name))}<small>${this.esc(this.loraKey(f.name))}</small></div></div>`).join('')
