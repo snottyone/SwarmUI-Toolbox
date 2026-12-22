@@ -652,6 +652,7 @@ class VSPanelUI {
         this.root.querySelector('.vsp-pop')?.remove();
         let pop = document.createElement('div');
         pop.className = 'vsp-pop';
+        pop.dataset.at = `${this.sel}/${this.readDoc().clips.length}`; // render() keeps it open while clip and clip count are the same
         pop.innerHTML = `<div class="ph">${headHtml}<span class="vsp-spacer"></span><button class="vsp-btn small vsp-popclose">Close (Esc)</button></div>${bodyHtml}`;
         pop.querySelector('.vsp-popclose').addEventListener('click', () => pop.remove());
         this.root.appendChild(pop);
@@ -1003,6 +1004,7 @@ class VSPanelUI {
 
     close() {
         this.keepBoxHeights();
+        this.root.querySelector('.vsp-pop')?.remove();
         this.root.classList.remove('show');
     }
 
@@ -1883,12 +1885,14 @@ class VSPanelUI {
         this.heldRender = null;
         let active = document.activeElement;
         let focusKey = null, caret = null;
+        let pop = this.root.querySelector('.vsp-pop');
+        let inPop = pop?.contains(active) && active.matches('input, textarea, select') ? active : null;
         if (active && this.root.contains(active) && active.matches('input, textarea, select')) {
             if (!force) {
                 this.renderPending = true;
                 return;
             }
-            focusKey = [...active.attributes].filter(a => a.name.startsWith('data-') || a.name == 'id').map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('');
+            focusKey = inPop ? null : [...active.attributes].filter(a => a.name.startsWith('data-') || a.name == 'id').map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('');
             if (active.matches('textarea, input[type=text]')) {
                 caret = [active.selectionStart, active.selectionEnd, active.scrollTop];
             }
@@ -1927,6 +1931,11 @@ class VSPanelUI {
             + `<h3 class="vsp-colhead" style="margin-top:16px">For all clips</h3>${this.globalSections(doc)}</div></div>`;
         this.root.querySelectorAll('.vsp-col').forEach((c, i) => c.scrollTop = scroll[i] || 0);
         this.wire();
+        // a question or picker that is open stays open: the redraw after a changed field wiped New's "Save the changes?" and New did nothing
+        if (pop && pop.dataset.at == `${this.sel}/${doc.clips.length}`) {
+            this.root.appendChild(pop);
+            inPop?.focus();
+        }
         if (focusKey) {
             let field = this.root.querySelector(focusKey);
             field?.focus();
