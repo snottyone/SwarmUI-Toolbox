@@ -1021,7 +1021,7 @@ class VSPanelUI {
 
     clipSettings(clip, i) {
         let inner = `<div class="vsp-grid">`
-            + `<div class="vsp-f"><label>Duration (s)</label><input type="number" min="0.1" step="0.1" data-clip-key="duration" data-num="1" value="${clip.duration}"></div>`
+            + `<div class="vsp-f"><label>Duration (s)</label><input type="number" min="1" step="0.5" data-clip-key="duration" data-num="1" value="${clip.duration}"></div>`
             + `<div class="vsp-f"><label>Reference resize</label><select data-clip-key="refFraming">${this.opts([{ v: 'crop', l: 'Crop' }, { v: 'stretch', l: 'Stretch' }, { v: 'fit', l: 'Fit (black padding)' }, { v: 'fit-green', l: 'Fit (green padding)' }], clip.refFraming)}</select></div>`
             + `<div class="vsp-f"><label>Reference image size</label><select data-clip-key="h3ReferenceImageSize">${this.opts([{ v: 'match', l: 'Match generation' }, { v: 'max', l: 'Max' }], clip.h3ReferenceImageSize)}</select></div>`
             + `<div class="vsp-f"><label>Text encoder</label><select data-clip-key="h3TextEncoder">${this.opts([{ v: 'default', l: 'Default' }, { v: '8b', l: '8B' }, { v: '4b', l: '4B' }], clip.h3TextEncoder)}</select></div>`
