@@ -59,6 +59,7 @@ public class Toolbox : Extension
         API.RegisterAPICall(ToolboxSaveAutocomplete, true, PermAutocomplete);
         PicBox.Register();
         ScriptFiles.Add("Assets/picbox.js");
+        ScriptFiles.Add("Assets/dlname.js");
         VSPanel.Register();
         ScriptFiles.Add("Assets/vspanel.js");
         StyleSheetFiles.Add("Assets/vspanel.css");

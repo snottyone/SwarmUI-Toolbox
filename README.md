@@ -91,6 +91,10 @@ Toolbox tab: a list of pictures you collect to do something with later. Each Swa
 - Remove ticked takes pictures out of the list; the files are not touched.
 - Use as reference opens the VS Panel with the picture: with no project (or an empty one) it starts a new project with the picture as Clip 0's reference; with a project open the picture joins the project pictures.
 
+## Model downloader names
+
+For a Civitai link Swarm's model downloader (Utilities tab) fills "Save as" with the model's title and version name, the same for every file of that version. The toolbox puts the picked file's own name there instead (without `.safetensors`), each time the link, version or file changes. You can still type your own name before downloading.
+
 ## VS Panel
 
 A full-page panel over Swarm for editing VideoStages (needs the VideoStages extension). Opens with F8 or the "VS Panel" link beside VideoStages' tab; Esc or F8 closes it.
