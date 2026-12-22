@@ -1003,6 +1003,14 @@ class VSPanelUI {
         return this.fold('clipset', 'Clip settings', `${clip.duration} s · ${clip.refFraming} · ${clip.customSteps ? 'custom' : 'normal'} steps`, inner);
     }
 
+    /** VideoStages' rule (stagePanel.ts): a refine stage regenerates the frames of the stage before it - every stage from S1 on
+     * (unless S1 makes the picture from an audio-only S0), and S0 of a clip with a source video. */
+    isRefine(clip, si) {
+        let stage = clip.stages[si];
+        let fromAudio = si == 1 && !!clip.stages[0]?.audioOnly;
+        return (si >= 1 && (!fromAudio || !!clip.initVideo)) || (si == 0 && !!clip.initVideo && stage.skipped !== true && !stage.audioOnly);
+    }
+
     stagesSection(clip) {
         let models = this.videoModels();
         let samplers = this.selectOptions('input_sampler'), schedulers = this.selectOptions('input_scheduler'), ups = this.selectOptions('input_refinerupscalemethod');
@@ -1021,9 +1029,15 @@ class VSPanelUI {
                 + num('steps', 'Steps', 1) + num('cfgScale', 'CFG scale', 0.1)
                 + `<div class="vsp-f"><label>Sampler</label><select data-stage="${si}" data-skey="sampler">${this.opts(samplers, s.sampler)}</select></div>`
                 + `<div class="vsp-f"><label>Scheduler</label><select data-stage="${si}" data-skey="scheduler">${this.opts(schedulers, s.scheduler)}</select></div>`
-                + num('control', 'Control', 0.05) + num('upscale', 'Upscale', 0.05)
-                + `<div class="vsp-f"><label>Upscale method</label><select data-stage="${si}" data-skey="upscaleMethod">${this.opts(ups, s.upscaleMethod)}</select></div>`
-                + num('h3AttentionWindowSeconds', 'Attention window (s)', 0.5) + `</div>`
+                + num('h3AttentionWindowSeconds', 'Attention window (s)', 0.5)
+                // as VideoStages' stagePanel.ts: Control / Upscale only on a refine stage (it takes the frames of the stage before it);
+                // with Custom steps, Start/Stop at step instead of Control
+                + (this.isRefine(clip, si) ? `<div class="vsp-f full vsp-hint" style="margin-top:4px">Refinement</div>`
+                    + (clip.customSteps ? num('startStep', 'Start at step', 1) + num('stopStep', 'Stop at step (0 = to the end)', 1) : num('control', 'Control', 0.05))
+                    + num('upscale', 'Upscale', 0.05)
+                    + `<div class="vsp-f"><label>Upscale method</label><select data-stage="${si}" data-skey="upscaleMethod">${this.opts(ups, s.upscaleMethod)}</select></div>`
+                    : clip.customSteps ? num('startStep', 'Start at step', 1) + num('stopStep', 'Stop at step (0 = to the end)', 1) : '')
+                + `</div>`
                 + `<div class="vsp-hint" style="margin-top:6px">LoRAs</div>${loras || '<div class="vsp-hint">none</div>'}`
                 + `<button class="vsp-btn small" data-addlora="${si}" style="margin-top:6px">+ Add LoRA</button></div>`;
         }).join('');
