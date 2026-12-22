@@ -437,6 +437,23 @@ class VSPanelUI {
         this.render();
     }
 
+    /** The pictures of the clip before that this clip does not have yet. */
+    missingPictures(clips, index) {
+        let same = (a, b) => a.source == b.source && a.uploadedMedia?.fileName == b.uploadedMedia?.fileName && a.uploadedMedia?.data == b.uploadedMedia?.data;
+        let have = (clips[index]?.references || []).filter(r => r.kind == 'image');
+        return (clips[index - 1]?.references || []).filter(r => r.kind == 'image' && !have.some(h => same(h, r)));
+    }
+
+    /** Adds the pictures of the clip before to the selected clip, as VideoStages' "Copy from Clip 0" adds the missing ones. */
+    copyPictures() {
+        this.editDoc(doc => {
+            let clip = doc.clips[this.sel];
+            let copies = this.missingPictures(doc.clips, this.sel).map((r, i) => Object.assign(JSON.parse(JSON.stringify(r)), { id: `clip_reference_vsp_${Date.now()}_${i}` }));
+            clip.references = (clip.references || []).concat(copies);
+        });
+        this.render(true);
+    }
+
     // ---------- clips ----------
 
     vsAddButton() {
@@ -1693,7 +1710,7 @@ class VSPanelUI {
             + num('h3AttentionWindowSeconds', 'Attention window (s)', 0.5) + `</div>`;
     }
 
-    refsSection(clip) {
+    refsSection(clip, i, doc) {
         let refs = clip.references || [];
         let inner = refs.map((r, ri) => {
             // VideoStages swaps the picture data for its own handle ('vst-browser-media:...') that only it can resolve - then the
@@ -1708,6 +1725,10 @@ class VSPanelUI {
                 + `<div class="vsp-soft">${this.esc(r.uploadedMedia?.fileName || '')}</div></div><span class="vsp-x" data-delref="${ri}" title="Remove">✕</span></div>`;
         }).join('') || '<div class="vsp-hint">none</div>';
         inner += `<button class="vsp-btn small" data-pickpic="1" style="margin-top:6px">Pick from project pictures</button>`;
+        if (i > 0) {
+            let any = this.missingPictures(doc.clips, i).length > 0;
+            inner += ` <button class="vsp-btn small" data-copypics="1" style="margin-top:6px"${any ? '' : ' disabled'} title="${any ? `Adds the pictures of Clip ${i - 1}` : `Clip ${i - 1} has no picture that is missing here`}">Copy from Clip ${i - 1}</button>`;
+        }
         return this.fold('refs', `References · ${refs.length}`, refs.map(r => r.uploadedMedia?.fileName || r.source).join(', '), inner);
     }
 
@@ -1882,7 +1903,7 @@ class VSPanelUI {
             + `<div class="vsp-grip" data-grip="left"></div>`
             + `<div class="vsp-col" style="width:${mid}px;flex:none">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel}</h3>${this.promptSection(clip, this.sel)}${this.joinSection(clip, this.sel, doc)}` : '<div class="vsp-hint">Add a clip to start.</div>') + `</div>`
             + `<div class="vsp-grip" data-grip="mid"></div>`
-            + `<div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel} settings</h3>${this.clipSettings(clip, this.sel)}${this.stagesSection(clip)}${this.refsSection(clip)}${this.otherSections(clip, this.sel, doc)}` : '')
+            + `<div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel} settings</h3>${this.clipSettings(clip, this.sel)}${this.stagesSection(clip)}${this.refsSection(clip, this.sel, doc)}${this.otherSections(clip, this.sel, doc)}` : '')
             + `<h3 class="vsp-colhead" style="margin-top:16px">For all clips</h3>${this.globalSections(doc)}</div></div>`;
         this.root.querySelectorAll('.vsp-col').forEach((c, i) => c.scrollTop = scroll[i] || 0);
         this.wire();
@@ -2045,6 +2066,9 @@ class VSPanelUI {
         else if ((x = t.closest('[data-delref]'))) {
             this.editDoc(doc => doc.clips[this.sel].references.splice(parseInt(x.dataset.delref), 1));
             this.render();
+        }
+        else if (t.closest('[data-copypics]')) {
+            this.copyPictures();
         }
         else if (t.closest('[data-pickpic]')) {
             this.pickPicture();

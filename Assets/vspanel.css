@@ -80,3 +80,4 @@
 #vsp .vsp-paste { margin-top: 6px; display: none; } #vsp .vsp-paste.show { display: block; }
 .vsp-openbtn { cursor: pointer; }
 #vsp select.vsp-off { opacity: .55; }
+#vsp .vsp-btn:disabled { opacity: .45; cursor: default; }
