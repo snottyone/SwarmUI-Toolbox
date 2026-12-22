@@ -1248,7 +1248,8 @@ class VSPanelUI {
             + `<div class="vsp-f"><label>Reference resize</label><select data-clip-key="refFraming">${this.opts([{ v: 'crop', l: 'Crop' }, { v: 'stretch', l: 'Stretch' }, { v: 'fit', l: 'Fit (black padding)' }, { v: 'fit-green', l: 'Fit (green padding)' }], clip.refFraming)}</select></div>`
             + `<div class="vsp-f"><label>Reference image size</label><select data-clip-key="h3ReferenceImageSize">${this.opts([{ v: 'match', l: 'Match generation' }, { v: 'max', l: 'Max' }], clip.h3ReferenceImageSize)}</select></div>`
             + `<div class="vsp-f"><label>Text encoder</label><select data-clip-key="h3TextEncoder">${this.opts([{ v: 'default', l: 'Default' }, { v: '8b', l: '8B' }, { v: '4b', l: '4B' }], clip.h3TextEncoder)}</select></div>`
-            + `<div class="vsp-f chk"><input type="checkbox" id="vsp_skip" data-clip-key="skipped"${clip.skipped ? ' checked' : ''}><label for="vsp_skip">Skip clip</label></div>`
+            // as VideoStages: the first clip cannot be skipped (shown only to take a skip off again)
+            + (i > 0 || clip.skipped ? `<div class="vsp-f chk" title="The video ends before this clip: this clip and all after it are left out, their settings stay"><input type="checkbox" id="vsp_skip" data-clip-key="skipped"${clip.skipped ? ' checked' : ''}><label for="vsp_skip">Skip from here on</label></div>` : '')
             + `<div class="vsp-f chk"><input type="checkbox" id="vsp_seedvr" data-clip-key="useSeedVr"${clip.useSeedVr ? ' checked' : ''}><label for="vsp_seedvr">Use SeedVR</label></div>`
             + `<div class="vsp-f"><label>Step Method</label><select data-clip-key="customSteps">${this.opts([{ v: 'normal', l: 'Normal' }, { v: 'custom', l: 'Custom' }], clip.customSteps ? 'custom' : 'normal')}</select></div></div>`;
         return this.fold('clipset', 'Clip settings', `${clip.duration} s · ${clip.refFraming} · ${clip.customSteps ? 'custom' : 'normal'} steps`, inner);
@@ -2272,6 +2273,12 @@ class VSPanelUI {
                 value = value == 'custom' || undefined; // VideoStages' Step Method (clipBasics.ts): Normal / Custom
             }
             this.editDoc(d => {
+                if (key == 'skipped') {
+                    // VideoStages' applySkipSuffix: skips this clip and all after it; taking it off starts at the first skipped clip
+                    let start = value ? this.sel : Math.max(0, d.clips.findIndex(c => c.skipped === true));
+                    d.clips.slice(start).forEach(c => c.skipped = value);
+                    return;
+                }
                 d.clips[this.sel][key] = value;
                 if (key == 'duration') {
                     this.clampKeyframes(d.clips[this.sel]);
