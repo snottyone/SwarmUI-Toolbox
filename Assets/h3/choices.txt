@@ -39,8 +39,8 @@ tilts up
 tilts down
 pedestals up
 pedestals down
-arcs around them
-tracks them
+arcs around the subject
+tracks the subject
 shakes slightly
 shakes strongly
 rolls clockwise
