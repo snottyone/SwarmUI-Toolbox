@@ -102,7 +102,7 @@ A full-page panel over Swarm for editing VideoStages (needs the VideoStages exte
 - Three columns: clips and project pictures | the selected clip's H3 prompt fields and its join | the clip's settings, stages (model, sampling, LoRAs with a picture picker) and references. Drag the column edges to change their widths.
 - The prompt fields fill templates (`Assets/h3/first_clip.txt`, `next_clip.txt`, dropdown lists in `choices.txt`), the same as the H3 Prompt Builder; the result goes into Swarm's prompt as the clip's `<videoclip[n]>` section.
 - Everything is written into VideoStages' own data, so its tab and Generate see every change. New clips come from VideoStages' own "+ Add clip".
-- Projects (New, Open, Save, Save as) are `*.h3.json` files in `\\NAS1\Daten\#Backup AI Pics\H3 Prompts` - the H3 Prompt Builder's files open too.
+- Projects (New, Open, Save, Save as) are `*.h3.json` files in `\\NAS1\Daten\#Backup AI Pics\H3 Prompts` - the H3 Prompt Builder's files open too. Open shows each project with its first picture, name, date, note, clips and LoRAs, and the start of the first clip's action. The note is typed in the Save as window.
 - Sections fold; fold state, column widths and each text box's height (per clip) are kept in the browser.
 - Keyframes, source video, audio, retake, relay prompts, IC-LoRAs, RefMods, voices, output and VideoStages settings show what is set; they are edited in VideoStages' own tab for now.
 

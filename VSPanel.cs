@@ -25,6 +25,7 @@ public static class VSPanel
         API.RegisterAPICall(VSPanelOpen, false, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelSave, true, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelImage, false, Toolbox.PermUse);
+        API.RegisterAPICall(VSPanelThumb, false, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelMedia, false, Toolbox.PermUse);
     }
 
@@ -85,9 +86,43 @@ public static class VSPanel
         return Path.Combine(ProjectFolder, name);
     }
 
+    /// <summary>What the Open list shows of one project: first picture, note, clips (seconds, skipped), LoRAs, start of the first clip's
+    /// action (owner 2026-12-23: "in 3 days, i will have NO idea what those projects were").</summary>
+    public static JObject Describe(string file)
+    {
+        try
+        {
+            JObject data = JObject.Parse(File.ReadAllText(file));
+            JArray fields = data["clips"] as JArray ?? [];
+            JArray clips = (data["videostages"] as JObject)?["clips"] as JArray ?? [];
+            JObject first = fields.FirstOrDefault() as JObject;
+            string text = $"{(first?["values"] as JObject)?["action"]}";
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                text = $"{first?["raw"]}";
+            }
+            text = text.Trim();
+            return new JObject()
+            {
+                ["picture"] = $"{(data["pictures"] as JArray)?.FirstOrDefault()}",
+                ["note"] = $"{data["note"]}",
+                ["clip_count"] = clips.Count > 0 ? clips.Count : fields.Count,
+                ["clips"] = new JArray(clips.OfType<JObject>().Select(c => new JObject() { ["duration"] = c["duration"], ["skipped"] = $"{c["skipped"]}" == "True" })),
+                ["loras"] = new JArray(clips.OfType<JObject>().SelectMany(c => (c["stages"] as JArray ?? []).OfType<JObject>())
+                    .SelectMany(s => (s["loras"] as JArray ?? []).OfType<JObject>()).Select(l => $"{l["name"]}").Where(n => n != "").Distinct()),
+                ["text"] = text.Length > 400 ? text[..400] : text
+            };
+        }
+        catch (Exception ex)
+        {
+            return new JObject() { ["error"] = $"could not read this file: {ex.Message}" };
+        }
+    }
+
     /// <summary>API route: the project files, newest first.</summary>
-    [API.APIDescription("Lists the VS panel project files.", "\"folder\": \"...\", \"files\": [{\"name\": \"...\", \"modified\": \"...\"}]")]
-    public static async Task<JObject> VSPanelProjects(Session session)
+    [API.APIDescription("Lists the VS panel project files.", "\"folder\": \"...\", \"files\": [{\"name\": \"...\", \"modified\": \"...\", \"info\": {}}]")]
+    public static async Task<JObject> VSPanelProjects(Session session,
+        [API.APIParameter("Also read each file: picture, note, clips, LoRAs, text.")] bool details = false)
     {
         try
         {
@@ -96,7 +131,7 @@ public static class VSPanel
                 return Error($"the project folder {ProjectFolder} cannot be reached from this Swarm's PC.");
             }
             JArray files = new(new DirectoryInfo(ProjectFolder).GetFiles("*" + Ext).OrderByDescending(f => f.LastWriteTime)
-                .Select(f => new JObject() { ["name"] = f.Name, ["modified"] = f.LastWriteTime.ToString("yyyy-MM-dd HH:mm") }));
+                .Select(f => new JObject() { ["name"] = f.Name, ["modified"] = f.LastWriteTime.ToString("yyyy-MM-dd HH:mm"), ["info"] = details ? Describe(f.FullName) : null }));
             return new JObject() { ["folder"] = ProjectFolder, ["files"] = files };
         }
         catch (Exception ex)
@@ -147,6 +182,36 @@ public static class VSPanel
         catch (Exception ex)
         {
             return Error($"could not write {path}: {ex.Message}");
+        }
+    }
+
+    /// <summary>API route: a small version of a picture, for the Open list. Kept in the Pic Box's thumbnail folder.</summary>
+    [API.APIDescription("Returns a thumbnail of a picture as a data URL.", "\"image\": \"data:image/jpeg;base64,...\"")]
+    public static async Task<JObject> VSPanelThumb(Session session,
+        [API.APIParameter("The picture's full path on this Swarm's PC.")] string path)
+    {
+        path = (path ?? "").Trim().Trim('"');
+        string ext = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        if (!PicBoxData.Extensions.Contains(ext))
+        {
+            return Error($"{path} is not a picture (png, jpg, jpeg, webp).");
+        }
+        if (!File.Exists(path))
+        {
+            return new JObject() { ["missing"] = true };
+        }
+        try
+        {
+            string thumb = PicBoxData.ThumbPath(path);
+            if (!File.Exists(thumb))
+            {
+                PicBox.WriteThumb(path, new Image(File.ReadAllBytes(path), MediaType.GetByExtension(ext)));
+            }
+            return new JObject() { ["image"] = "data:image/jpeg;base64," + Convert.ToBase64String(File.ReadAllBytes(thumb)) };
+        }
+        catch (Exception ex)
+        {
+            return Error($"no thumbnail for {path}: {ex.Message}");
         }
     }
 

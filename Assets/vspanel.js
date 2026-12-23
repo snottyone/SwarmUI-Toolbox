@@ -28,6 +28,7 @@ class VSPanelUI {
         this.loras = null;
         this.loraPreviews = {};
         this.images = {};
+        this.thumbs = {};
         this.sel = 0;
         this.own = 0;
         this.renderPending = false;
@@ -84,7 +85,7 @@ class VSPanelUI {
     }
 
     freshProject() {
-        return { name: '', pictures: [], project_fields: {}, fields: {}, media: {}, dirty: false };
+        return { name: '', note: '', pictures: [], project_fields: {}, fields: {}, media: {}, dirty: false };
     }
 
     saveProj() {
@@ -766,6 +767,7 @@ class VSPanelUI {
         });
         return {
             version: 2,
+            note: this.proj.note || '',
             media: this.proj.media,
             pictures: pics,
             project_fields: this.proj.project_fields,
@@ -775,8 +777,43 @@ class VSPanelUI {
         };
     }
 
+    /** File name + note (owner 2026-12-23: a note of their own, shown in the Open list). Resolves to {name, note}, or null on Esc/Close. */
+    askSave(folder, name) {
+        return new Promise(resolve => {
+            let pop = this.popup(`<span style="font-weight:600">Save as</span><span class="vsp-soft">${this.esc(folder)}</span>`,
+                `<div class="vsp-saveas"><label>File name<input type="text" class="sn" value="${this.esc(name)}"></label>`
+                + `<label>Note (shown in the Open list)<input type="text" class="st" value="${this.esc(this.proj.note || '')}"></label>`
+                + `<div><button class="vsp-btn sb">Save</button></div></div>`);
+            pop.style.inset = '30% 25% auto 25%';
+            let nameBox = pop.querySelector('.sn'), noteBox = pop.querySelector('.st');
+            let done = () => {
+                let given = { name: nameBox.value.trim(), note: noteBox.value.trim() };
+                if (!given.name) {
+                    nameBox.focus();
+                    return;
+                }
+                resolve(given);
+                pop.remove();
+            };
+            pop.querySelector('.sb').addEventListener('click', done);
+            pop.addEventListener('keydown', e => {
+                if (e.key == 'Enter' && e.target.tagName == 'INPUT') {
+                    e.preventDefault();
+                    done();
+                }
+            });
+            new MutationObserver((m, obs) => {
+                if (!pop.isConnected) {
+                    obs.disconnect();
+                    resolve(null);
+                }
+            }).observe(this.root, { childList: true });
+            (nameBox.value ? noteBox : nameBox).focus();
+        });
+    }
+
     async save(askName) {
-        let name = this.proj.name;
+        let name = this.proj.name, note = this.proj.note || '';
         if (askName || !name) {
             let list;
             try {
@@ -786,11 +823,12 @@ class VSPanelUI {
                 this.fail(e.message);
                 return false;
             }
-            name = prompt(`Save as (in ${list.folder}):`, name || this.saveName());
-            if (!name) {
+            let given = await this.askSave(list.folder, name || this.saveName());
+            if (!given || !given.name) {
                 return false;
             }
-            name = name.trim();
+            name = given.name;
+            note = given.note;
             if (!name.toLowerCase().endsWith('.h3.json')) {
                 name += '.h3.json';
             }
@@ -799,6 +837,7 @@ class VSPanelUI {
             }
         }
         try {
+            this.proj.note = note;
             let d = await this.request('VSPanelSave', { name, data: JSON.stringify(this.projectFile(), null, 1) });
             this.proj.name = d.name;
             this.proj.dirty = false;
@@ -831,18 +870,68 @@ class VSPanelUI {
         this.render();
     }
 
+    /** '3 clips, 7 + 7 + 8 s, <LoRAs>, no turbo' */
+    projectLine(info) {
+        let n = info.clip_count;
+        let parts = [`${n} clip${n == 1 ? '' : 's'}`];
+        if (info.clips.length) {
+            parts.push(info.clips.map(c => `${c.duration}${c.skipped ? ' (skipped)' : ''}`).join(' + ') + ' s');
+            let loras = info.loras.map(l => l.split(/[\\/]/).pop().replace(/\.safetensors$/i, ''));
+            parts.push(...loras);
+            if (!loras.some(l => /turbo/i.test(l))) {
+                parts.push('no turbo');
+            }
+        }
+        return parts.join(', ');
+    }
+
+    projectRow(f) {
+        let i = f.info;
+        let about = i.error ? `<span class="vsp-pbad">${this.esc(i.error)}</span>`
+            : `${i.note ? `<span class="pnote">${this.esc(i.note)}</span>` : ''}<span>${this.esc(this.projectLine(i))}</span><span class="vsp-soft ptext">${this.esc(i.text)}</span>`;
+        return `<div class="prow" data-n="${this.esc(f.name)}"><div class="ppic" data-pic="${this.esc(i.picture ? this.localPath(i.picture) : '')}">${i.picture ? '…' : 'no picture'}</div>`
+            + `<div class="pinfo"><span class="pname">${this.esc(f.name)}</span><span class="vsp-soft">${this.esc(f.modified)}</span>${about}</div></div>`;
+    }
+
+    /** The rows' pictures, four at a time, until the list is closed. */
+    async fillProjectPics(pop) {
+        let boxes = [...pop.querySelectorAll('.ppic')].filter(b => b.dataset.pic);
+        let work = async () => {
+            while (boxes.length && pop.isConnected) {
+                let box = boxes.shift(), path = box.dataset.pic;
+                try {
+                    this.thumbs[path] ??= await this.request('VSPanelThumb', { path });
+                    let d = this.thumbs[path];
+                    if (d.missing) {
+                        delete this.thumbs[path];
+                        box.textContent = 'picture not found';
+                        box.title = path;
+                    }
+                    else {
+                        box.innerHTML = `<img src="${d.image}">`;
+                    }
+                }
+                catch (e) {
+                    box.textContent = e.message;
+                }
+            }
+        };
+        await Promise.all([work(), work(), work(), work()]);
+    }
+
     async openList() {
         let list;
         try {
-            list = await this.request('VSPanelProjects', {});
+            list = await this.request('VSPanelProjects', { details: true });
         }
         catch (e) {
             this.fail(e.message);
             return;
         }
         let pop = this.popup(`<span style="font-weight:600">Open a project</span><span class="vsp-soft">${this.esc(list.folder)}</span>`,
-            `<div class="plist">${list.files.map(f => `<div data-n="${this.esc(f.name)}"><span class="vsp-soft">${this.esc(f.modified)}</span><span>${this.esc(f.name)}</span></div>`).join('') || '<span class="vsp-soft">no project files</span>'}</div>`);
-        pop.querySelector('.plist').addEventListener('click', async e => {
+            `<div class="prows">${list.files.map(f => this.projectRow(f)).join('') || '<span class="vsp-soft">no project files</span>'}</div>`);
+        this.fillProjectPics(pop);
+        pop.querySelector('.prows').addEventListener('click', async e => {
             let row = e.target.closest('[data-n]');
             if (row) {
                 pop.remove();
@@ -875,7 +964,7 @@ class VSPanelUI {
             }
             return c;
         });
-        let proj = { name, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, dirty: false };
+        let proj = { name, note: file.note || '', pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, dirty: false };
         try {
             if (file.videostages) {
                 let vs = file.videostages;
