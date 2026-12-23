@@ -1615,14 +1615,11 @@ class VSPanelUI {
         if (fl.name == 'action') {
             return `<div class="vsp-f full"><label for="${id}">${label}</label><textarea id="${id}" rows="4" ${data} data-box="${clipId}:action">${this.esc(value)}</textarea></div>`;
         }
-        if (fl.name == 'music') {
-            // owner: "music field is a joke, NOTHING fits in there" - full width, a box that wraps, resizable like Action
-            return `<div class="vsp-f full"><label for="${id}">${label}</label><textarea id="${id}" rows="3" ${data} data-box="${clipId}:music">${this.esc(value)}</textarea></div>`;
+        if (['subjects', 'kept', 'sound', 'music'].includes(fl.name)) {
+            // owner: "music field is a joke, NOTHING fits in there", "'kept' is a one-liner that doesn't expand" - full width, wraps, resizable like Action
+            return `<div class="vsp-f full"><label for="${id}">${label}</label><textarea id="${id}" rows="${fl.name == 'subjects' ? 2 : 3}" ${data} data-box="${clipId}:${fl.name}">${this.esc(value)}</textarea></div>`;
         }
-        if (fl.name == 'kept') { // owner 2026-12-23: "a one-liner that doesn't expand" - as Action and Music
-            return `<div class="vsp-f full"><label for="${id}">${label}</label><textarea id="${id}" rows="3" ${data} data-box="${clipId}:kept">${this.esc(value)}</textarea></div>`;
-        }
-        return `<div class="vsp-f${['subjects', 'sound'].includes(fl.name) ? ' full' : ''}"><label for="${id}">${label}</label><input type="text" id="${id}" ${data} value="${this.esc(value)}"></div>`;
+        return `<div class="vsp-f"><label for="${id}">${label}</label><input type="text" id="${id}" ${data} value="${this.esc(value)}"></div>`;
     }
 
     promptSection(clip, i) {
@@ -2927,6 +2924,38 @@ class VSPanelUI {
         this.render(true);
     }
 
+    onKey(e) {
+        if (e.key == 'F8' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            this.toggle();
+        }
+        else if (e.key == 'Escape' && this.isOpen()) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            let pop = this.root.querySelector('.vsp-pop');
+            pop ? pop.remove() : this.big ? this.closeBig() : this.close();
+        }
+    }
+
+    /** ComfyUI is a page of its own inside the Comfy tab and keeps its key presses to itself: F8 has to be listened for in there
+     * too (owner 2026-12-23: "until you're on the comfy tab, where it stops working"). Looked at again and again because the
+     * tab loads late and anew. */
+    watchComfy() {
+        let inner = document.getElementById('comfy_workflow_frame')?.contentDocument;
+        if (!inner || inner === this.comfyDoc) {
+            return;
+        }
+        this.comfyDoc = inner;
+        inner.addEventListener('keydown', e => {
+            this.onKey(e);
+            if (this.isOpen()) {
+                document.activeElement?.blur(); // the keys go to the panel now, not to ComfyUI under it
+                window.focus();
+            }
+        }, true);
+    }
+
     // ---------- start ----------
 
     start() {
@@ -2959,19 +2988,8 @@ class VSPanelUI {
                 e.stopPropagation();
             }
         });
-        document.addEventListener('keydown', e => {
-            if (e.key == 'F8' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                this.toggle();
-            }
-            else if (e.key == 'Escape' && this.isOpen()) {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                let pop = this.root.querySelector('.vsp-pop');
-                pop ? pop.remove() : this.big ? this.closeBig() : this.close();
-            }
-        }, true);
+        document.addEventListener('keydown', e => this.onKey(e), true);
+        setInterval(() => this.watchComfy(), 1000);
         let watch = () => {
             let data = this.dataInput(), promptBox = this.promptInput();
             if (!data || !promptBox) {
