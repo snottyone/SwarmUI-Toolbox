@@ -1011,8 +1011,8 @@ class VSPanelUI {
         }
     }
 
-    /** ComfyUI's lists for the workflow, from this Swarm's own ComfyUI. */
-    async comfyLists() {
+    /** ComfyUI's lists for the workflow, from this Swarm's own ComfyUI. own = for the Toolbox's own nodes, not for the node pack. */
+    async comfyLists(own = false) {
         let info = async node => {
             let answer = await fetch(`/ComfyBackendDirect/object_info/${node}`);
             if (!answer.ok) {
@@ -1020,8 +1020,11 @@ class VSPanelUI {
             }
             return (await answer.json())[node];
         };
-        let names = ['UNETLoader', 'LoraLoaderModelOnly', 'VAELoader', 'CLIPLoader', 'ModelAttentionBackend', 'H3StudioContextKSampler'];
-        let [unet, lora, vae, clip, attention, segment] = await Promise.all(names.map(info));
+        let names = ['UNETLoader', 'LoraLoaderModelOnly', 'VAELoader', 'CLIPLoader', 'ModelAttentionBackend', own ? 'SwarmKSampler' : 'H3StudioContextKSampler', ...(own ? ['ToolboxH3Film'] : [])];
+        let [unet, lora, vae, clip, attention, segment, film] = await Promise.all(names.map(info));
+        if (own && !film) {
+            throw new Error('the ComfyUI of this PC does not have the Toolbox H3 nodes. They load when Swarm starts; its log says why if they did not.');
+        }
         if (!segment) {
             throw new Error('the node pack ComfyUI-H3-TimelineLongVideos is not installed in the ComfyUI of this PC.');
         }
@@ -1093,54 +1096,101 @@ class VSPanelUI {
         localStorage.setItem('h3studio_approved', '[]');
     }
 
-    /** "Save as Comfy workflow": the open project (as it is on screen) as a ComfyUI workflow, in ComfyUI's own workflow list. */
-    async saveWorkflow() {
+    /** The open project (as it is on screen) in the form VSWorkflow needs, or null when it has something the workflow cannot do: that is on
+     * screen then. own = for the Toolbox's own nodes. */
+    async workflowParts(own = false) {
+        let doc = this.readDoc();
+        let on = id => { // a Swarm field's value, null when its switch is off
+            let el = document.getElementById(`input_${id}`), toggle = document.getElementById(`input_${id}_toggle`);
+            return el && (!toggle || toggle.checked) && `${el.value}`.trim() !== '' ? el.value : null;
+        };
+        let seed = parseInt(on('seed') ?? '-1');
+        let randomSeed = !(seed >= 0);
+        if (randomSeed) {
+            seed = Math.floor(Math.random() * 2147483647);
+        }
+        let { clips, problems } = VSWorkflow.collect(doc, this.splitPrompt(this.promptInput().value), seed, i => this.workflowText(i, doc),
+            ref => this.proj.pictures.find(p => this.baseName(p) == ref.uploadedMedia?.fileName), own);
+        if (own && !problems.length) {
+            problems.push(...VSWorkflow.joinProblems(clips));
+        }
+        let fps = Math.round(parseFloat(this.fpsInput()?.value) || 24);
+        if (fps != VSWorkflow.FPS) {
+            problems.push(`Swarm's Video FPS is ${fps}, the workflow always makes ${VSWorkflow.FPS}.`);
+        }
+        let negative = (document.getElementById('input_negativeprompt')?.value || '').trim();
+        if (clips.every(c => c.cfg == 1)) {
+            negative = ''; // has no effect at CFG 1
+        }
+        else if (/[<{}]/.test(negative)) {
+            problems.push('The negative prompt has <...> or { } in it, ComfyUI does not know that.');
+        }
+        let files = null;
+        if (!problems.length) {
+            let resolved = VSWorkflow.resolve(clips, await this.comfyLists(own));
+            files = resolved.files;
+            problems.push(...resolved.problems);
+        }
+        if (problems.length) {
+            this.fail(`VS panel: ${own ? 'nothing started' : 'no workflow saved'}. The workflow cannot do this:\n` + problems.join('\n'));
+            return null;
+        }
+        let core = this.coreDims();
+        let wanted = doc.width >= 32 && doc.height >= 32 ? { width: doc.width, height: doc.height } : { width: core.width, height: core.height };
+        let size = { width: Math.round(wanted.width / 32) * 32, height: Math.round(wanted.height / 32) * 32 };
+        return { clips, files, negative, size, wanted, seed, randomSeed, shift: parseFloat(on('sigmashift') ?? '12') };
+    }
+
+    async picturesToComfy(clips) {
+        let pictures = {};
+        for (let path of new Set(clips.flatMap(c => c.pictures))) {
+            pictures[path] = await this.pictureToComfy(path);
+        }
+        return pictures;
+    }
+
+    /** "Generate without VS": the film made by the Toolbox's own nodes, VideoStages is not used (owner 2026-12-23: "can we ditch VS? meaning,
+     * can the panel talk to the flow instead?"). It goes through Swarm's own Generate, only with the finished workflow in place of the page's
+     * settings; the video comes back like every other one. */
+    async generateOwn() {
         try {
-            let doc = this.readDoc();
-            let on = id => { // a Swarm field's value, null when its switch is off
-                let el = document.getElementById(`input_${id}`), toggle = document.getElementById(`input_${id}_toggle`);
-                return el && (!toggle || toggle.checked) && `${el.value}`.trim() !== '' ? el.value : null;
-            };
-            let seed = parseInt(on('seed') ?? '-1');
-            let randomSeed = !(seed >= 0);
-            if (randomSeed) {
-                seed = Math.floor(Math.random() * 2147483647);
-            }
-            let { clips, problems } = VSWorkflow.collect(doc, this.splitPrompt(this.promptInput().value), seed, i => this.workflowText(i, doc),
-                ref => this.proj.pictures.find(p => this.baseName(p) == ref.uploadedMedia?.fileName));
-            let fps = Math.round(parseFloat(this.fpsInput()?.value) || 24);
-            if (fps != VSWorkflow.FPS) {
-                problems.push(`Swarm's Video FPS is ${fps}, the workflow always makes ${VSWorkflow.FPS}.`);
-            }
-            let negative = (document.getElementById('input_negativeprompt')?.value || '').trim();
-            if (clips.every(c => c.cfg == 1)) {
-                negative = ''; // has no effect at CFG 1
-            }
-            else if (/[<{}]/.test(negative)) {
-                problems.push('The negative prompt has <...> or { } in it, ComfyUI does not know that.');
-            }
-            let files = null;
-            if (!problems.length) {
-                let resolved = VSWorkflow.resolve(clips, await this.comfyLists());
-                files = resolved.files;
-                problems.push(...resolved.problems);
-            }
-            if (problems.length) {
-                this.fail('VS panel: no workflow saved. The workflow cannot do this:\n' + problems.join('\n'));
+            let parts = await this.workflowParts(true);
+            if (!parts) {
                 return;
             }
-            let core = this.coreDims();
-            let wanted = doc.width >= 32 && doc.height >= 32 ? { width: doc.width, height: doc.height } : { width: core.width, height: core.height };
-            let size = { width: Math.round(wanted.width / 32) * 32, height: Math.round(wanted.height / 32) * 32 };
+            let { clips, files, negative, size, seed, shift } = parts;
+            let workflow = VSWorkflow.film({ clips, files, pictures: await this.picturesToComfy(clips), width: size.width, height: size.height, shift, negative });
+            this.close();
+            mainGenHandler.doGenerate({}, {}, input => {
+                let model = input.model;
+                for (let key of Object.keys(input)) {
+                    delete input[key];
+                }
+                // model, seed, size and text are only for the file's name and its info; ComfyUI gets everything from the workflow
+                Object.assign(input, {
+                    images: 1, comfyworkflowraw: JSON.stringify(workflow), noloadmodels: true, seed, width: size.width, height: size.height,
+                    prompt: clips.map(c => c.text).join('\n\n'), ...(model ? { model } : {})
+                });
+            });
+        }
+        catch (e) {
+            this.fail(`VS panel: nothing started: ${e.message}`);
+        }
+    }
+
+    /** "Save as Comfy workflow": the open project as a ComfyUI workflow, in ComfyUI's own workflow list. */
+    async saveWorkflow() {
+        try {
+            let parts = await this.workflowParts();
+            if (!parts) {
+                return;
+            }
+            let { clips, files, negative, size, wanted, randomSeed, shift } = parts;
             let name = (this.proj.name || this.saveName() || 'project').replace(/\.h3\.json$/i, '');
             if (await this.workflowExists(name) && await this.ask(`${name} is already in ComfyUI's workflow list. Replace it?`, ['Replace', 'Cancel']) != 'Replace') {
                 return;
             }
-            let pictures = {};
-            for (let path of new Set(clips.flatMap(c => c.pictures))) {
-                pictures[path] = await this.pictureToComfy(path);
-            }
-            let workflow = VSWorkflow.build({ clips, files, pictures, width: size.width, height: size.height, shift: parseFloat(on('sigmashift') ?? '12'), negative });
+            let workflow = VSWorkflow.build({ clips, files, pictures: await this.picturesToComfy(clips), width: size.width, height: size.height, shift, negative });
             await this.writeWorkflow(name, workflow);
             this.setTimeline(clips.map(c => c.seed));
             let frames = clips.map((c, k) => VSWorkflow.newFrames(c.seconds, k == 0 || !c.lock));
@@ -2351,7 +2401,7 @@ class VSPanelUI {
             + `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle?.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>`
             + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button><button class="vsp-btn" data-act="workflow" title="Saves the project as a ComfyUI workflow with locked joins (node pack ComfyUI-H3-TimelineLongVideos) into the Comfy tab's Workflows bar">Save as Comfy workflow</button>`
             + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
-            + `<span class="vsp-spacer"></span><button class="vsp-btn em big" data-act="generate">Generate</button><button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
+            + `<span class="vsp-spacer"></span><button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">Generate without VS</button><button class="vsp-btn em big" data-act="generate">Generate</button><button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
             + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button></div>`
             + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
@@ -2579,6 +2629,7 @@ class VSPanelUI {
         else if (act == 'save') this.save(false);
         else if (act == 'saveas') this.save(true);
         else if (act == 'workflow') this.saveWorkflow();
+        else if (act == 'ownfilm') this.generateOwn();
         else if (act == 'generate') {
             // owner: "clicking generate should close the panel"
             this.close();

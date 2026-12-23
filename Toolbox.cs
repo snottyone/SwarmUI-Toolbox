@@ -1,6 +1,7 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
+using SwarmUI.Builtin_ComfyUIBackend;
 using SwarmUI.Core;
 using SwarmUI.Text2Image;
 using SwarmUI.Utils;
@@ -43,6 +44,19 @@ public class Toolbox : Extension
         License = "MIT";
         ReadmeURL = "https://github.com/snottyone/SwarmUI-Toolbox";
         Tags = ["tools", "ui"];
+    }
+
+    /// <inheritdoc/>
+    public override void OnPreInit()
+    {
+        // the H3 nodes for the VS panel's "Generate without VS"
+        string nodes = Path.GetFullPath(Utilities.CombinePathWithAbsolute(Environment.CurrentDirectory, $"{FilePath}ComfyNodes"));
+        if (!Directory.Exists(nodes))
+        {
+            Logs.Error($"Toolbox: the folder {nodes} is missing - the VS panel's 'Generate without VS' will not work.");
+            return;
+        }
+        ComfyUISelfStartBackend.CustomNodePaths.Add(nodes);
     }
 
     /// <inheritdoc/>

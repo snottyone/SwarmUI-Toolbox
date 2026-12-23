@@ -23,8 +23,9 @@ class VSWorkflow {
     }
 
     /** Reads the project's clips. Returns {clips, problems}: problems = everything the workflow cannot do, one line each.
-     * text(i) = clip i's prompt; picture(ref) = the reference's path among the project pictures. */
-    static collect(doc, parts, seed, text, picture) {
+     * text(i) = clip i's prompt; picture(ref) = the reference's path among the project pictures. own = for the Toolbox's own nodes: these
+     * have crossfades too. */
+    static collect(doc, parts, seed, text, picture, own = false) {
         let problems = [], clips = [], stageId = 0;
         if ((doc.audioTracks || []).length) {
             problems.push('The project has its own audio tracks.');
@@ -64,7 +65,7 @@ class VSWorkflow {
             if (stage.useSparseAttentionEnabled && (stage.useSparseAttention || 'None') != 'None') bad(`sparse attention (${stage.useSparseAttention})`);
             if (parts.segs.some(s => s.kind == 'videoclip' && s.idx == i && s.win !== null)) bad('texts for parts of the clip');
             let join = previous ? previous.boundaryOut || 'cut' : null;
-            if (join && join != 'continue' && join != 'cut') {
+            if (join && join != 'continue' && join != 'cut' && !(own && join == 'crossfade')) {
                 problems.push(`Clip ${previousIndex}: the join to Clip ${i} is '${join}', the workflow only has 'continue' and 'cut'`);
             }
             let body = text(i);
@@ -93,7 +94,8 @@ class VSWorkflow {
                 steps: Number(stage.steps), cfg: Number(stage.cfgScale), sampler: stage.sampler, scheduler: stage.scheduler,
                 seed: seed + 42 + firstId + si, // VideoStages' VideoSamplerSeed.cs
                 // locked frames taken over from the clip before; 0 = a cut, the pack then starts the clip afresh
-                lock: join == 'cut' ? 0 : previous ? VSWorkflow.lockFrames(Number(previous.boundaryOutOverlap ?? 39)) : 39
+                lock: join == 'cut' || join == 'crossfade' ? 0 : previous ? VSWorkflow.lockFrames(Number(previous.boundaryOutOverlap ?? 39)) : 39,
+                join: join || 'cut', fade: join == 'crossfade' ? Math.round(Number(previous.boundaryOutOverlap ?? 0)) : 0
             });
             previous = clip;
             previousIndex = i;
@@ -135,6 +137,72 @@ class VSWorkflow {
             need(lists.scheduler, c.scheduler, `Clip ${c.index}'s scheduler`);
         }
         return { files, problems };
+    }
+
+    /** Frames of the whole clip, the ones taken over from the clip before included. */
+    static clipFrames(clips, k) {
+        let first = k == 0 || !clips[k].lock;
+        return VSWorkflow.newFrames(clips[k].seconds, first) + (first ? 0 : clips[k].lock);
+    }
+
+    /** Joins that do not fit their clips. The film node refuses them too, but only after all the clips are made. */
+    static joinProblems(clips) {
+        let problems = [];
+        clips.forEach((c, k) => {
+            let next = clips[k + 1], frames = VSWorkflow.clipFrames(clips, k);
+            if (k && c.join == 'crossfade' && !(c.fade > 0 && c.fade < Math.min(frames, VSWorkflow.clipFrames(clips, k - 1)))) {
+                problems.push(`Clip ${clips[k - 1].index}: a crossfade of ${c.fade} frames to Clip ${c.index} is not possible`);
+                return;
+            }
+            let comesIn = k ? c.fade || Math.floor(c.lock / 2) : 0;
+            let goes = next ? next.fade || Math.ceil(next.lock / 2) : 0;
+            if (comesIn > frames - goes) {
+                problems.push(`Clip ${c.index}: too short for the joins on both sides`);
+            }
+        });
+        return problems;
+    }
+
+    /** The film as ComfyUI runs it (its API form), with ComfyUI's and Swarm's own nodes and the Toolbox's three (ComfyNodes/toolbox_h3):
+     * every clip, each 'continue' locked to the end of the one before, then the film. Swarm runs it itself, so progress, moving preview,
+     * Interrupt, saving and the Star are Swarm's. o = as for build(). */
+    static film(o) {
+        let nodes = {}, made = {}, id = 100; // Swarm takes 1-99 (but 9) and 50000+ for intermediate results
+        let add = (type, inputs) => {
+            nodes[++id] = { class_type: type, inputs };
+            return [`${id}`, 0];
+        };
+        let once = (type, inputs) => made[`${type}${JSON.stringify(inputs)}`] ??= add(type, inputs);
+        let clip = add('CLIPLoader', { clip_name: o.files.clip, type: 'minimax', device: 'default' });
+        let vae = add('VAELoader', { vae_name: o.files.vae });
+        let audioVae = add('VAELoader', { vae_name: o.files.audioVae });
+        let before = null, list = null;
+        o.clips.forEach((c, k) => {
+            let model = once('UNETLoader', { unet_name: c.model, weight_dtype: 'default' });
+            model = once('MiniMaxH3SigmaShift', { model, shift_video: o.shift, shift_audio: 3 });
+            for (let l of c.loras) {
+                model = once('LoraLoaderModelOnly', { model, lora_name: l.name, strength_model: l.weight });
+            }
+            if (c.attention) {
+                model = once('ModelAttentionBackend', { model, attention: c.attention });
+            }
+            let inputs = { clip, vae, audio_vae: audioVae, prompt: c.text, width: o.width, height: o.height, length: VSWorkflow.clipFrames(o.clips, k), ref_image_size: 'match' };
+            c.pictures.forEach((p, r) => inputs[`ref_images.ref_image_${r}`] = once('LoadImage', { image: o.pictures[p] }));
+            let positive = add('MiniMaxH3ReferenceToVideo', inputs);
+            let latent = [positive[0], 1];
+            if (k && c.lock) {
+                latent = add('ToolboxH3Continue', { latent, previous: before, frames: c.lock });
+            }
+            before = add('SwarmKSampler', {
+                model, positive, negative: once('CLIPTextEncode', { clip, text: o.negative }), latent_image: latent,
+                noise_seed: c.seed, steps: c.steps, cfg: c.cfg, sampler_name: c.sampler, scheduler: c.scheduler,
+                start_at_step: 0, end_at_step: 10000, var_seed: 0, var_seed_strength: 0, sigma_max: -1, sigma_min: -1, rho: 7,
+                add_noise: 'enable', return_with_leftover_noise: 'disable', previews: 'animate', tile_sample: false, tile_size: 1024
+            });
+            list = add('ToolboxH3Clip', { latent: before, join: c.join, overlap: c.fade || c.lock, ...(list ? { before: list } : {}) });
+        });
+        nodes['9'] = { class_type: 'ToolboxH3Film', inputs: { clips: list, vae, audio_vae: audioVae, crf: 19 } };
+        return nodes;
     }
 
     /** The workflow as ComfyUI saves it. o = {clips, files, pictures: {path: name in ComfyUI's input folder}, width, height, shift, negative}. */
