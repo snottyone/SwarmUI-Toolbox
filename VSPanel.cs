@@ -24,7 +24,6 @@ public static class VSPanel
         API.RegisterAPICall(VSPanelProjects, false, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelOpen, false, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelSave, true, Toolbox.PermUse);
-        API.RegisterAPICall(VSPanelWorkflowSave, true, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelImage, false, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelThumb, false, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelMedia, false, Toolbox.PermUse);
@@ -179,40 +178,6 @@ public static class VSPanel
             File.WriteAllText(path + ".tmp", data);
             File.Move(path + ".tmp", path, true);
             return new JObject() { ["name"] = Path.GetFileName(path) };
-        }
-        catch (Exception ex)
-        {
-            return Error($"could not write {path}: {ex.Message}");
-        }
-    }
-
-    /// <summary>Ending of a ComfyUI workflow file made from a project (not listed in Open).</summary>
-    public const string WorkflowExt = ".workflow.json";
-
-    /// <summary>API route: write a project's ComfyUI workflow beside the projects. Without replace nothing is written: it only says whether the file exists.</summary>
-    [API.APIDescription("Writes a ComfyUI workflow made from a VS panel project.", "\"name\": \"...\", \"path\": \"...\", \"exists\": true")]
-    public static async Task<JObject> VSPanelWorkflowSave(Session session,
-        [API.APIParameter("The project's name without its ending.")] string name,
-        [API.APIParameter("The workflow as JSON text.")] string data,
-        [API.APIParameter("Write the file, over an older one of the same name.")] bool replace = false)
-    {
-        string project = ProjectPath(name);
-        if (project is null)
-        {
-            return Error($"'{name}' is not a file name.");
-        }
-        string path = project[..^Ext.Length] + WorkflowExt;
-        try
-        {
-            if (!replace)
-            {
-                return new JObject() { ["name"] = Path.GetFileName(path), ["path"] = path, ["exists"] = File.Exists(path) };
-            }
-            JObject.Parse(data);
-            Directory.CreateDirectory(ProjectFolder);
-            File.WriteAllText(path + ".tmp", data);
-            File.Move(path + ".tmp", path, true);
-            return new JObject() { ["name"] = Path.GetFileName(path), ["path"] = path, ["exists"] = true };
         }
         catch (Exception ex)
         {

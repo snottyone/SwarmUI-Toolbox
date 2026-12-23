@@ -166,6 +166,127 @@ class VSPanelUI {
         this.markDirty();
     }
 
+    // ---------- the panel's own copy of clips and prompts ----------
+    // Swarm keeps its fields in browser cookies. A cookie holds about 4 KB; a bigger value is dropped without a word and the OLD one stays.
+    // Whenever Swarm builds its fields anew (Comfy tab, parameter edits), that old project came back, into VideoStages' own copy too
+    // (owner 2026-12-23: "the panel has again loaded the same 2 stage version of what i just ran in its three stage variant").
+
+    /** What tells one version of a project from another. Pictures are not in it: VideoStages itself drops them on a page reload. */
+    versionOf(vs, prompt) {
+        let segs = this.splitPrompt(prompt || '').segs.map(s => [s.kind, s.idx, s.win, s.body.trim()]);
+        return JSON.stringify([segs, (vs.clips || []).map(c => [c.id, `${c.duration}`, !!c.skipped, c.boundaryOut || 'cut',
+            (c.stages || []).map(s => [`${s.model}`, `${s.steps}`, `${s.cfgScale}`, `${s.sampler}`, `${s.scheduler}`, (s.loras || []).map(l => `${l.name}`)])])]);
+    }
+
+    /** The prompt on the page with the clip texts of 'prompt'; the text before the first clip stays as it is. */
+    putClipTexts(prompt) {
+        let parts = this.splitPrompt(this.promptInput().value);
+        parts.segs = this.splitPrompt(prompt || '').segs;
+        this.writePrompt(this.joinPrompt(parts));
+    }
+
+    tellRestored(before, after) {
+        let n = count => `${count} clip${count == 1 ? '' : 's'}`;
+        this.fail(`VS panel: Swarm had put an older version of the project back (${n(before)}). Your last version (${n(after)}) is in place again.`);
+        if (this.isOpen()) {
+            this.render(true);
+        }
+    }
+
+    /** Swarm has just built its fields anew. The old fields are off the page, but still hold the last values. */
+    fieldsRebuilt() {
+        if (!this.keepReady) {
+            return; // the page is still loading: keepTick looks at it
+        }
+        try {
+            if (this.keptEl && this.keptPromptEl) {
+                this.kept = { data: this.keptEl.value, prompt: this.keptPromptEl.value };
+            }
+            let el = this.dataInput(), promptEl = this.promptInput();
+            this.keptEl = el;
+            this.keptPromptEl = promptEl;
+            if (!el || !promptEl || !this.kept) {
+                return;
+            }
+            let was = this.readDoc(), wasPrompt = promptEl.value;
+            let good = this.kept.data.trim() ? JSON.parse(this.kept.data) : { schemaVersion: 11, clips: [] };
+            if (el.value != this.kept.data) {
+                this.writeDoc(good);
+            }
+            this.putClipTexts(this.kept.prompt);
+            if (this.versionOf(was, wasPrompt) != this.versionOf(good, this.kept.prompt)) {
+                this.tellRestored((was.clips || []).length, (good.clips || []).length);
+            }
+        }
+        catch (e) {
+            this.fail(`VS panel: Swarm built its fields anew and the project could not be checked (${e.message}). Look at the clips before you save.`);
+        }
+    }
+
+    /** Once a second: notes a changed project. After a page load first compares what came back with the copy. */
+    async keepTick() {
+        let el = this.dataInput(), promptEl = this.promptInput();
+        if (!el || !promptEl || this.keepBusy) {
+            return;
+        }
+        this.keepBusy = true;
+        try {
+            if (!this.keepReady) {
+                // VideoStages puts its own copy back during its first 2 seconds and would write over ours
+                this.keepFrom ??= Date.now() + 3000;
+                if (Date.now() < this.keepFrom) {
+                    return;
+                }
+                await this.checkLoaded();
+                this.keptEl = this.dataInput();
+                this.keptPromptEl = this.promptInput();
+                this.keepReady = true;
+                return;
+            }
+            if (el !== this.keptEl || (el.value == this.kept?.data && promptEl.value == this.kept?.prompt)) {
+                return;
+            }
+            if (el.value.includes('"data:')) {
+                return; // a picture just put in: VideoStages swaps it for a short handle in a moment
+            }
+            this.kept = { data: el.value, prompt: promptEl.value };
+            let problems = this.saveProblems;
+            this.saveJson('vsp_copy', this.projectFile());
+            this.saveProblems = problems;
+        }
+        catch (e) {
+            if (this.keepFailed != e.message) {
+                this.keepFailed = e.message;
+                this.fail(`VS panel: could not keep its copy of the project: ${e.message}`);
+            }
+            this.keepReady = true;
+            this.keptEl ??= this.dataInput();
+            this.keptPromptEl ??= this.promptInput();
+        }
+        finally {
+            this.keepBusy = false;
+        }
+    }
+
+    async checkLoaded() {
+        let copy = this.loadJson('vsp_copy', null);
+        if (!copy?.videostages) {
+            return;
+        }
+        let was = this.readDoc(), wasPrompt = this.promptInput().value;
+        if (this.versionOf(was, wasPrompt) == this.versionOf(copy.videostages, copy.prompt)) {
+            return;
+        }
+        let problems = [], after = copy.videostages.clips.length;
+        await this.fillFiles(copy.videostages, problems);
+        this.writeDoc(copy.videostages);
+        this.putClipTexts(copy.prompt);
+        this.tellRestored((was.clips || []).length, after);
+        if (problems.length) {
+            this.fail('VS panel, putting the last version back:\n' + problems.join('\n'));
+        }
+    }
+
     // ---------- the main prompt's <videoclip[n]> sections ----------
 
     splitPrompt(text) {
@@ -893,6 +1014,27 @@ class VSPanelUI {
         return d.subfolder ? `${d.subfolder}/${d.name}` : d.name;
     }
 
+    /** A workflow in ComfyUI's own list, the Workflows bar on the left of the Comfy tab (owner 2026-12-23: "why not where i can load them
+     * easily in swarm comfy tab?"). ComfyUI reads that list when the page loads. */
+    workflowUrl(name) {
+        return `/ComfyBackendDirect/userdata/${encodeURIComponent(`workflows/${name}.json`)}`;
+    }
+
+    async workflowExists(name) {
+        let answer = await fetch(this.workflowUrl(name), { cache: 'no-store' });
+        if (!answer.ok && answer.status != 404) {
+            throw new Error(`ComfyUI's workflow list did not answer (${answer.status}).`);
+        }
+        return answer.ok;
+    }
+
+    async writeWorkflow(name, workflow) {
+        let answer = await fetch(`${this.workflowUrl(name)}?overwrite=true`, { method: 'POST', body: JSON.stringify(workflow) });
+        if (!answer.ok) {
+            throw new Error(`ComfyUI did not save ${name} (${answer.status}).`);
+        }
+    }
+
     /** The node pack's timeline keeps its switches and seeds in this browser, not in the workflow, and puts its remembered seeds over the
      * file's. Owner 2026-12-23: "Yes, set them too": clips 1..n enabled, locks closed, the file's seeds, old Approve marks cleared.
      * The timeline reads them when the page loads. */
@@ -916,7 +1058,7 @@ class VSPanelUI {
         localStorage.setItem('h3studio_approved', '[]');
     }
 
-    /** "Save as Comfy workflow": the open project (as it is on screen) as a ComfyUI workflow with locked joins, beside the projects. */
+    /** "Save as Comfy workflow": the open project (as it is on screen) as a ComfyUI workflow, in ComfyUI's own workflow list. */
     async saveWorkflow() {
         try {
             let doc = this.readDoc();
@@ -956,8 +1098,7 @@ class VSPanelUI {
             let wanted = doc.width >= 32 && doc.height >= 32 ? { width: doc.width, height: doc.height } : { width: core.width, height: core.height };
             let size = { width: Math.round(wanted.width / 32) * 32, height: Math.round(wanted.height / 32) * 32 };
             let name = (this.proj.name || this.saveName() || 'project').replace(/\.h3\.json$/i, '');
-            let first = await this.request('VSPanelWorkflowSave', { name, data: '', replace: false });
-            if (first.exists && await this.ask(`${first.name} already exists. Replace it?`, ['Replace', 'Cancel']) != 'Replace') {
+            if (await this.workflowExists(name) && await this.ask(`${name} is already in ComfyUI's workflow list. Replace it?`, ['Replace', 'Cancel']) != 'Replace') {
                 return;
             }
             let pictures = {};
@@ -965,9 +1106,9 @@ class VSPanelUI {
                 pictures[path] = await this.pictureToComfy(path);
             }
             let workflow = VSWorkflow.build({ clips, files, pictures, width: size.width, height: size.height, shift: parseFloat(on('sigmashift') ?? '12'), negative });
-            let saved = await this.request('VSPanelWorkflowSave', { name, data: JSON.stringify(workflow, null, 1), replace: true });
+            await this.writeWorkflow(name, workflow);
             this.setTimeline(clips.map(c => c.seed));
-            let frames = clips.map((c, k) => VSWorkflow.newFrames(c.seconds, k == 0));
+            let frames = clips.map((c, k) => VSWorkflow.newFrames(c.seconds, k == 0 || !c.lock));
             let notes = [`Clips: ${clips.map((c, k) => `${c.index} = ${this.tenth(frames[k] / VSWorkflow.FPS)} s`).join(', ')} (H3 only does certain lengths, rounded up)`,
                 `Seeds: ${clips.map(c => c.seed).join(', ')}${randomSeed ? ' (Swarm is set to random, these are new)' : ''}`];
             if (size.width != wanted.width || size.height != wanted.height) {
@@ -977,8 +1118,8 @@ class VSPanelUI {
             if (ownLoras.length) {
                 notes.push(`Not in the workflow: the LoRAs picked in Swarm's own LoRA list (${ownLoras.join(', ')})`);
             }
-            let pop = this.popup(`<span style="font-weight:600">Workflow saved</span>`, `<div class="vsp-saveas"><label>File<input type="text" readonly value="${this.esc(saved.path)}"></label>`
-                + `<div>1. Reload this page (F5) - the timeline reads its switches and seeds only then.<br>2. Drag the file onto the ComfyUI canvas.<br>3. Click ComfyUI's Run (the timeline's orange Generate always takes new seeds).</div>`
+            let pop = this.popup(`<span style="font-weight:600">Workflow saved</span>`, `<div class="vsp-saveas"><label>Name<input type="text" readonly value="${this.esc(name)}"></label>`
+                + `<div>1. Reload this page (F5) - ComfyUI reads its workflow list and the timeline's switches and seeds only then.<br>2. Comfy tab: Workflows in the bar on the left, click the name.<br>3. Click ComfyUI's Run (the timeline's orange Generate always takes new seeds).</div>`
                 + notes.map(t => `<div class="vsp-soft">${this.esc(t)}</div>`).join('') + `</div>`);
             pop.style.inset = '30% 25% auto 25%';
         }
@@ -1073,6 +1214,57 @@ class VSPanelUI {
         });
     }
 
+    /** Reads the pictures, video and sound files a saved project names by path back into its VideoStages data. */
+    async fillFiles(vs, problems) {
+        for (let clip of vs.clips || []) {
+            let keep = [];
+            for (let ref of clip.references || []) {
+                if (ref.vspPicture) {
+                    let path = this.localPath(ref.vspPicture);
+                    delete ref.vspPicture;
+                    try {
+                        ref.uploadedMedia.data = await this.image(path);
+                        keep.push(ref);
+                    }
+                    catch (e) {
+                        problems.push(`reference ${path} left out: ${e.message}`);
+                    }
+                }
+                else {
+                    keep.push(ref);
+                }
+            }
+            clip.references = keep;
+            for (let [ki, k] of (clip.keyframes || []).entries()) {
+                if (k.vspPicture) {
+                    let path = this.localPath(k.vspPicture);
+                    delete k.vspPicture;
+                    try {
+                        k.uploadedImage.data = await this.image(path);
+                    }
+                    catch (e) {
+                        k.uploadedImage = null;
+                        problems.push(`keyframe ${ki} picture ${path} left out: ${e.message}`);
+                    }
+                }
+            }
+            for (let [key, what] of [['initVideo', 'source video'], ['uploadedAudio', 'audio file']]) {
+                let m = clip[key];
+                if (m?.vspPath) {
+                    let path = this.localPath(m.vspPath);
+                    delete m.vspPath;
+                    try {
+                        m.data = await this.media(path);
+                    }
+                    catch (e) {
+                        clip[key] = null;
+                        problems.push(`${what} ${path} left out: ${e.message}`);
+                    }
+                }
+            }
+        }
+    }
+
     async openProject(name) {
         if (!await this.okToLeave()) {
             return;
@@ -1101,53 +1293,7 @@ class VSPanelUI {
         try {
             if (file.videostages) {
                 let vs = file.videostages;
-                for (let clip of vs.clips || []) {
-                    let keep = [];
-                    for (let ref of clip.references || []) {
-                        if (ref.vspPicture) {
-                            let path = this.localPath(ref.vspPicture);
-                            delete ref.vspPicture;
-                            try {
-                                ref.uploadedMedia.data = await this.image(path);
-                                keep.push(ref);
-                            }
-                            catch (e) {
-                                problems.push(`reference ${path} left out: ${e.message}`);
-                            }
-                        }
-                        else {
-                            keep.push(ref);
-                        }
-                    }
-                    clip.references = keep;
-                    for (let [ki, k] of (clip.keyframes || []).entries()) {
-                        if (k.vspPicture) {
-                            let path = this.localPath(k.vspPicture);
-                            delete k.vspPicture;
-                            try {
-                                k.uploadedImage.data = await this.image(path);
-                            }
-                            catch (e) {
-                                k.uploadedImage = null;
-                                problems.push(`keyframe ${ki} picture ${path} left out: ${e.message}`);
-                            }
-                        }
-                    }
-                    for (let [key, what] of [['initVideo', 'source video'], ['uploadedAudio', 'audio file']]) {
-                        let m = clip[key];
-                        if (m?.vspPath) {
-                            let path = this.localPath(m.vspPath);
-                            delete m.vspPath;
-                            try {
-                                m.data = await this.media(path);
-                            }
-                            catch (e) {
-                                clip[key] = null;
-                                problems.push(`${what} ${path} left out: ${e.message}`);
-                            }
-                        }
-                    }
-                }
+                await this.fillFiles(vs, problems);
                 this.writeDoc(vs);
                 this.writePrompt(file.prompt ?? this.promptInput().value);
             }
@@ -2158,7 +2304,7 @@ class VSPanelUI {
         let left = this.cols.left || 330, mid = this.cols.mid || 640;
         this.root.innerHTML = `<div class="vsp-head"><span class="vsp-title">VS Panel</span>`
             + `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle?.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>`
-            + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button><button class="vsp-btn" data-act="workflow" title="Writes the project as a ComfyUI workflow with locked joins (node pack ComfyUI-H3-TimelineLongVideos), beside the projects">Save as Comfy workflow</button>`
+            + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button><button class="vsp-btn" data-act="workflow" title="Saves the project as a ComfyUI workflow with locked joins (node pack ComfyUI-H3-TimelineLongVideos) into the Comfy tab's Workflows bar">Save as Comfy workflow</button>`
             + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
             + `<span class="vsp-spacer"></span><button class="vsp-btn em big" data-act="generate">Generate</button><button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
@@ -2721,6 +2867,7 @@ class VSPanelUI {
             promptBox.addEventListener('change', outside);
         };
         watch();
+        setInterval(() => this.keepTick(), 1000);
         let addButton = () => {
             let link = document.querySelector('a[href="#VideoStages-Timeline-Tab"]');
             if (!link) {
@@ -2742,3 +2889,4 @@ class VSPanelUI {
 
 let vsPanel = new VSPanelUI();
 sessionReadyCallbacks.push(() => vsPanel.start());
+postParamBuildSteps.push(() => vsPanel.fieldsRebuilt());

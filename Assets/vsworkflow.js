@@ -10,7 +10,7 @@ class VSWorkflow {
         return [39, 90, 141].reduce((best, n) => Math.abs(n - overlap) < Math.abs(best - overlap) ? n : best);
     }
 
-    /** Frames of new picture a clip gets: the first clip on H3's 17n+5 grid, the later ones in steps of 51 (both rounded up by the pack). */
+    /** Frames of new picture a clip gets: the first clip and one after a cut on H3's 17n+5 grid, the others in steps of 51 (both rounded up by the pack). */
     static newFrames(seconds, first) {
         let frames = Math.max(first ? 5 : 17, Math.ceil(seconds * VSWorkflow.FPS - 1e-6));
         return first ? 5 + Math.ceil((frames - 5) / 17) * 17 : Math.ceil(frames / 51) * 51;
@@ -63,8 +63,9 @@ class VSWorkflow {
             if (Number(stage.h3AttentionWindowSeconds || 0) > 0) bad('an attention window');
             if (stage.useSparseAttentionEnabled && (stage.useSparseAttention || 'None') != 'None') bad(`sparse attention (${stage.useSparseAttention})`);
             if (parts.segs.some(s => s.kind == 'videoclip' && s.idx == i && s.win !== null)) bad('texts for parts of the clip');
-            if (previous && (previous.boundaryOut || 'cut') != 'continue') {
-                problems.push(`Clip ${previousIndex}: the join to Clip ${i} is '${previous.boundaryOut || 'cut'}', the workflow only has 'continue'`);
+            let join = previous ? previous.boundaryOut || 'cut' : null;
+            if (join && join != 'continue' && join != 'cut') {
+                problems.push(`Clip ${previousIndex}: the join to Clip ${i} is '${join}', the workflow only has 'continue' and 'cut'`);
             }
             let body = text(i);
             if (!body) {
@@ -91,7 +92,8 @@ class VSWorkflow {
                 attention: stage.modelAttentionBackendEnabled ? stage.modelAttentionBackend : null,
                 steps: Number(stage.steps), cfg: Number(stage.cfgScale), sampler: stage.sampler, scheduler: stage.scheduler,
                 seed: seed + 42 + firstId + si, // VideoStages' VideoSamplerSeed.cs
-                lock: previous ? VSWorkflow.lockFrames(Number(previous.boundaryOutOverlap ?? 39)) : 39
+                // locked frames taken over from the clip before; 0 = a cut, the pack then starts the clip afresh
+                lock: join == 'cut' ? 0 : previous ? VSWorkflow.lockFrames(Number(previous.boundaryOutOverlap ?? 39)) : 39
             });
             previous = clip;
             previousIndex = i;
@@ -100,8 +102,9 @@ class VSWorkflow {
             problems.push('There is no clip to save.');
         }
         clips.forEach((c, k) => {
-            if (k && clips[k - 1].seconds && VSWorkflow.newFrames(clips[k - 1].seconds, k == 1) + (k > 1 ? clips[k - 1].lock : 0) < c.lock) {
-                problems.push(`Clip ${clips[k - 1].index}: shorter than the ${c.lock} frames that the next clip takes over`);
+            let before = clips[k - 1];
+            if (k && before.seconds && VSWorkflow.newFrames(before.seconds, k == 1 || !before.lock) + (k > 1 ? before.lock : 0) < c.lock) {
+                problems.push(`Clip ${before.index}: shorter than the ${c.lock} frames that the next clip takes over`);
             }
         });
         return { clips, problems };
