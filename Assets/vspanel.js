@@ -1015,7 +1015,7 @@ class VSPanelUI {
     }
 
     /** A workflow in ComfyUI's own list, the Workflows bar on the left of the Comfy tab (owner 2026-12-23: "why not where i can load them
-     * easily in swarm comfy tab?"). ComfyUI reads that list when the page loads. */
+     * easily in swarm comfy tab?"). ComfyUI reads that list when the page loads and on the round arrow above it. */
     workflowUrl(name) {
         return `/ComfyBackendDirect/userdata/${encodeURIComponent(`workflows/${name}.json`)}`;
     }
@@ -1119,7 +1119,7 @@ class VSPanelUI {
                 notes.push(`Not in the workflow: the LoRAs picked in Swarm's own LoRA list (${ownLoras.join(', ')})`);
             }
             let pop = this.popup(`<span style="font-weight:600">Workflow saved</span>`, `<div class="vsp-saveas"><label>Name<input type="text" readonly value="${this.esc(name)}"></label>`
-                + `<div>1. Reload this page (F5) - ComfyUI reads its workflow list and the timeline's switches and seeds only then.<br>2. Comfy tab: Workflows in the bar on the left, click the name.<br>3. Click ComfyUI's Run (the timeline's orange Generate always takes new seeds).</div>`
+                + `<div>1. Reload this page (F5) - the timeline reads its switches and seeds only then.<br>2. Comfy tab: Workflows in the bar on the left, click the name.<br>3. Click ComfyUI's Run (the timeline's orange Generate always takes new seeds).</div>`
                 + notes.map(t => `<div class="vsp-soft">${this.esc(t)}</div>`).join('') + `</div>`);
             pop.style.inset = '30% 25% auto 25%';
         }
