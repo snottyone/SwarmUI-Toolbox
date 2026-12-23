@@ -202,12 +202,8 @@ public static class VSPanel
         }
         try
         {
-            string thumb = PicBoxData.ThumbPath(path);
-            if (!File.Exists(thumb))
-            {
-                PicBox.WriteThumb(path, new Image(File.ReadAllBytes(path), MediaType.GetByExtension(ext)));
-            }
-            return new JObject() { ["image"] = "data:image/jpeg;base64," + Convert.ToBase64String(File.ReadAllBytes(thumb)) };
+            string image = PicBox.ReadThumb(path);
+            return image is null ? new JObject() { ["missing"] = true } : new JObject() { ["image"] = image };
         }
         catch (Exception ex)
         {

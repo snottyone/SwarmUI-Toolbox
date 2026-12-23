@@ -54,6 +54,9 @@ public class PicBoxData
     /// <summary>Lock for every read and write.</summary>
     public static readonly object Lock = new();
 
+    /// <summary>Lock for the thumbnail files: two rows with the same picture ask for the same file at the same moment.</summary>
+    public static readonly object ThumbLock = new();
+
     /// <summary>Loaded list, null until first use.</summary>
     private static PicBoxData Cached = null;
 
@@ -226,9 +229,31 @@ public static class PicBox
     /// <summary>Writes the thumbnail file of a picture (short side 256 px, jpg, no metadata).</summary>
     public static void WriteThumb(string path, ImageFile img)
     {
-        Directory.CreateDirectory(PicBoxData.ThumbFolder);
         ImageFile thumb = img.ToMetadataJpg("");
-        File.WriteAllBytes(PicBoxData.ThumbPath(path), thumb.RawData);
+        lock (PicBoxData.ThumbLock)
+        {
+            Directory.CreateDirectory(PicBoxData.ThumbFolder);
+            File.WriteAllBytes(PicBoxData.ThumbPath(path), thumb.RawData);
+        }
+    }
+
+    /// <summary>The thumbnail of a picture as a data URL, made first when its file is missing. Null when the picture itself is gone too.</summary>
+    public static string ReadThumb(string path)
+    {
+        string thumb = PicBoxData.ThumbPath(path);
+        lock (PicBoxData.ThumbLock)
+        {
+            if (!File.Exists(thumb))
+            {
+                if (!File.Exists(path))
+                {
+                    return null;
+                }
+                string ext = System.IO.Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+                WriteThumb(path, new Image(File.ReadAllBytes(path), MediaType.GetByExtension(ext)));
+            }
+            return "data:image/jpeg;base64," + Convert.ToBase64String(File.ReadAllBytes(thumb));
+        }
     }
 
     /// <summary>API route: add pictures. Paths one per line; quotes around a path are dropped. A path already in the box is not added again.</summary>
@@ -345,9 +370,12 @@ public static class PicBox
                 foreach (PicBoxItem item in gone)
                 {
                     string thumb = PicBoxData.ThumbPath(item.Path);
-                    if (File.Exists(thumb))
+                    lock (PicBoxData.ThumbLock)
                     {
-                        File.Delete(thumb);
+                        if (File.Exists(thumb))
+                        {
+                            File.Delete(thumb);
+                        }
                     }
                 }
             }
@@ -378,19 +406,10 @@ public static class PicBox
         {
             return Error($"{path} is not in the box.");
         }
-        string thumb = PicBoxData.ThumbPath(item.Path);
         try
         {
-            if (!File.Exists(thumb))
-            {
-                if (!File.Exists(item.Path))
-                {
-                    return new JObject() { ["missing"] = true };
-                }
-                string ext = System.IO.Path.GetExtension(item.Path).TrimStart('.').ToLowerInvariant();
-                WriteThumb(item.Path, new Image(File.ReadAllBytes(item.Path), MediaType.GetByExtension(ext)));
-            }
-            return new JObject() { ["image"] = "data:image/jpeg;base64," + Convert.ToBase64String(File.ReadAllBytes(thumb)) };
+            string image = ReadThumb(item.Path);
+            return image is null ? new JObject() { ["missing"] = true } : new JObject() { ["image"] = image };
         }
         catch (Exception ex)
         {
