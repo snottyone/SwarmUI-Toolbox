@@ -2355,9 +2355,15 @@ class VSPanelUI {
             + `<div class="vsp-grip" data-grip="left"></div>`
             + `<div class="vsp-col" style="width:${mid}px;flex:none">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel}</h3>${this.promptSection(clip, this.sel)}${this.joinSection(clip, this.sel, doc)}` : '<div class="vsp-hint">Add a clip to start.</div>') + `</div>`
             + `<div class="vsp-grip" data-grip="mid"></div>`
-            + `<div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel} settings</h3>${this.clipSettings(clip, this.sel)}${this.stagesSection(clip, doc)}${this.refsSection(clip, this.sel, doc)}${this.otherSections(clip, this.sel, doc)}` : '')
-            + `<h3 class="vsp-colhead" style="margin-top:16px">For all clips</h3>${this.globalSections(doc)}</div></div>`;
+            + `<div class="vsp-right"><div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel} settings</h3>${this.clipSettings(clip, this.sel)}${this.stagesSection(clip, doc)}${this.refsSection(clip, this.sel, doc)}${this.otherSections(clip, this.sel, doc)}` : '')
+            + `<h3 class="vsp-colhead" style="margin-top:16px">For all clips</h3>${this.globalSections(doc)}</div></div></div>`;
         this.root.querySelectorAll('.vsp-col').forEach((c, i) => c.scrollTop = scroll[i] || 0);
+        if (this.big && this.big.proj !== this.proj) {
+            this.big = null; // another project was opened
+        }
+        if (this.big) {
+            this.root.querySelector('.vsp-right').appendChild(this.big.el); // the same element: zoom and position stay
+        }
         this.wire();
         // a question or picker that is open stays open: the redraw after a changed field wiped New's "Save the changes?" and New did nothing
         if (pop && pop.dataset.at == `${this.sel}/${doc.clips.length}`) {
@@ -2426,6 +2432,71 @@ class VSPanelUI {
         root.querySelectorAll('.vsp-grip').forEach(grip => grip.addEventListener('mousedown', e => this.startDrag(e, grip)));
     }
 
+    /** The clicked picture large over the right column, so the prompt fields stay free (owner 2026-12-23: "is enlarging the pic possible
+     * THERE? to get some detail for the prompt?"). Wheel zooms at the mouse, dragging moves; stays open until ✕ or Esc. */
+    showBig(src, name) {
+        this.closeBig();
+        let el = document.createElement('div');
+        el.className = 'vsp-big';
+        el.innerHTML = `<div class="bh"><span>${this.esc(name)}</span><button class="vsp-btn small" title="Close the picture (Esc)">✕</button></div><div class="bv"><img alt="" draggable="false"></div>`;
+        let view = el.querySelector('.bv'), img = el.querySelector('img');
+        let big = this.big = { el, proj: this.proj };
+        let scale = 0, x = 0, y = 0; // scale 0 = not zoomed: fitted into the view
+        let fit = () => Math.min(view.clientWidth / img.naturalWidth, view.clientHeight / img.naturalHeight);
+        let place = () => {
+            if (!img.naturalWidth || !view.clientWidth) {
+                return;
+            }
+            let s = scale || fit(), w = img.naturalWidth * s, h = img.naturalHeight * s;
+            // never dragged out of sight; centred in a direction where it is smaller than the view
+            let hold = (pos, size, room) => size <= room ? (room - size) / 2 : Math.min(0, Math.max(room - size, pos));
+            x = hold(x, w, view.clientWidth);
+            y = hold(y, h, view.clientHeight);
+            Object.assign(img.style, { width: `${w}px`, height: `${h}px`, left: `${x}px`, top: `${y}px` });
+        };
+        view.addEventListener('wheel', e => {
+            e.preventDefault();
+            if (!img.naturalWidth) {
+                return;
+            }
+            let min = fit(), was = scale || min;
+            let now = Math.min(Math.max(8, min), Math.max(min, was * (e.deltaY < 0 ? 1.2 : 1 / 1.2)));
+            let r = view.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+            x = mx - (mx - x) * now / was;
+            y = my - (my - y) * now / was;
+            scale = now <= min ? 0 : now;
+            place();
+        }, { passive: false });
+        el.addEventListener('mousedown', e => {
+            e.preventDefault(); // the cursor stays in the prompt field
+            if (e.button != 0 || !view.contains(e.target)) {
+                return;
+            }
+            let fromX = e.clientX - x, fromY = e.clientY - y;
+            let move = ev => {
+                x = ev.clientX - fromX;
+                y = ev.clientY - fromY;
+                place();
+            };
+            let up = () => {
+                document.removeEventListener('mousemove', move);
+                document.removeEventListener('mouseup', up);
+            };
+            document.addEventListener('mousemove', move);
+            document.addEventListener('mouseup', up);
+        });
+        el.querySelector('button').addEventListener('click', () => this.closeBig());
+        img.addEventListener('load', place);
+        new ResizeObserver(place).observe(view);
+        img.src = src;
+        this.root.querySelector('.vsp-right').appendChild(big.el);
+    }
+
+    closeBig() {
+        this.big?.el.remove();
+        this.big = null;
+    }
+
     startDrag(e, grip) {
         e.preventDefault();
         let col = grip.previousElementSibling;
@@ -2456,6 +2527,12 @@ class VSPanelUI {
         }
         if (t.closest('[data-close]')) {
             this.close();
+            return;
+        }
+        if (t.matches('.vsp-pic img, .vsp-ref img')) {
+            if (t.naturalWidth) { // else it could not be read, and the reason stands in its place
+                this.showBig(t.src, t.dataset.pic ? this.baseName(t.dataset.pic) : '');
+            }
             return;
         }
         let del = t.closest('[data-delclip]');
@@ -2889,7 +2966,7 @@ class VSPanelUI {
                 e.preventDefault();
                 e.stopImmediatePropagation();
                 let pop = this.root.querySelector('.vsp-pop');
-                pop ? pop.remove() : this.close();
+                pop ? pop.remove() : this.big ? this.closeBig() : this.close();
             }
         }, true);
         let watch = () => {
