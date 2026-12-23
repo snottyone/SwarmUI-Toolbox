@@ -7,7 +7,7 @@ SwarmUI extension with a set of small helpers. Every one can be switched on and 
 A **✎** button at the bottom right of the negative prompt box turns that box into an edit box. It gets an amber frame, and Swarm's syntax suggestions and completion work in it as in the prompt box. Use it to prepare changes to the prompt while Generate Forever runs, without touching the prompt.
 
 - Your negative prompt is kept aside, and all images made meanwhile still use it.
-- The edit box starts empty. The Setup option "Edit starts with a copy of the prompt" fills it with the prompt instead.
+- The edit box starts with a copy of the prompt. Switch off "Edit starts with a copy of the prompt" in Setup to start with an empty box.
 - **✎** again or **Ctrl+Enter** ends edit mode: the negative prompt comes back as it was, and the edit text is dropped (copy what you need first).
 - **↑** (left of ✎, only in edit mode) puts the edit text into the prompt box, replacing the prompt, and ends edit mode.
 - Plain Enter does nothing in edit mode, except picking a suggestion from Swarm's list.

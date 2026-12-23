@@ -300,7 +300,7 @@ public class ToolboxSettings
     public bool PromptEdit = true;
 
     /// <summary>Edit mode starts with a copy of the prompt.</summary>
-    public bool PromptEditCopy = false;
+    public bool PromptEditCopy = true;
 
     /// <summary>The bar between the picture and the previews can't be moved.</summary>
     public bool LockPreviewsBar = true;
@@ -379,7 +379,7 @@ public class ToolboxSettings
             RestartButton = json.Value<bool?>("restart_button") ?? true,
             Keys = json.Value<bool?>("keys") ?? false,
             PromptEdit = json.Value<bool?>("prompt_edit") ?? true,
-            PromptEditCopy = json.Value<bool?>("prompt_edit_copy") ?? false,
+            PromptEditCopy = json.Value<bool?>("prompt_edit_copy") ?? true,
             LockPreviewsBar = json.Value<bool?>("lock_previews_bar") ?? true,
             DeleteFallback = json.Value<bool?>("delete_fallback") ?? true,
             StopRestore = json.Value<bool?>("stop_restore") ?? true,
