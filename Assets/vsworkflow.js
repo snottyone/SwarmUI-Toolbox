@@ -222,7 +222,7 @@ class VSWorkflow {
             c.pictures.forEach((p, r) => link(pictures[p], 0, node, `ref_images.ref_image_${r}`));
             return node;
         });
-        let timeline = add('H3StudioTimeline', [-400, -140], [Math.max(1694, 480 * n), 554], [true, ''],
+        let timeline = add('H3StudioTimeline', [-400, -140], [Math.max(1694, 480 * n), 554], [false, ''],
             Array.from({ length: n + 1 }, (_, k) => [`segs.seg_${k}`, 'LATENT']), [['latent (all segments → assembler)', 'LATENT']]);
         let join = add('H3StudioAssemble', [-400 + 480 * n + 40, -1500], [420, 460], [true, true, 'h3_studio/final', 18, n, ''],
             [['vae', 'VAE'], ['audio_vae', 'VAE'], ['timeline_latent', 'LATENT']],
