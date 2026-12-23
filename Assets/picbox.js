@@ -33,7 +33,7 @@ class PicBoxUI {
         };
     }
 
-    /** Builds the pic box inside the Toolbox entry of the Tools tab; the Toolbox's own buttons go to the end of its bar. */
+    /** Builds the pic box inside the Toolbox entry of the Tools tab; the Toolbox's own buttons (Setup) go to the front of its bar. */
     build() {
         this.tool = getRequiredElementById('toolbox_tab');
         let toolboxButtons = this.tool.querySelector('.toolbox-tool');
@@ -54,7 +54,7 @@ class PicBoxUI {
 <div class="picbox-list" id="picbox_list"></div>`);
         if (toolboxButtons) {
             toolboxButtons.classList.add('picbox-toolbox-buttons');
-            getRequiredElementById('picbox_bar').appendChild(toolboxButtons);
+            getRequiredElementById('picbox_bar').prepend(toolboxButtons);
         }
         getRequiredElementById('picbox_remove').addEventListener('click', () => this.removeChecked());
         getRequiredElementById('picbox_paste').addEventListener('paste', e => this.onPaste(e));

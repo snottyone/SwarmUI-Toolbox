@@ -13,6 +13,10 @@ A **✎** button at the bottom right of the negative prompt box turns that box i
 - Plain Enter does nothing in edit mode, except picking a suggestion from Swarm's list.
 - A page reload during edit mode puts the negative prompt back too (it is kept in the browser while editing).
 
+## Red frame for unmatched brackets
+
+The prompt box gets a red frame as long as its `<` and `>` don't match. With a missing `>`, Swarm fills in no wildcards, `<random:...>` etc. from that tag on and shows no error; the model gets the tags as text.
+
 ## Variables
 
 **Pairs** are two variables that get two (opposing) values in random order.

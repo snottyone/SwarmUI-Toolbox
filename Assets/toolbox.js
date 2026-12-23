@@ -144,6 +144,7 @@ class ToolboxUI {
                 <div class="toolbox-setup-page" data-page="prompt">
                 ${row('toolbox_prompt_edit_on', '&#x270E; edit button in the negative prompt box', 'The negative box becomes an edit box; the button or Ctrl+Enter ends it and the negative prompt comes back. Images keep the negative prompt while you edit.')}
                 <div class="toolbox-sub">${row('toolbox_prompt_edit_copy', 'Edit starts with a copy of the prompt', 'Off: the edit box starts empty.')}</div>
+                ${row('toolbox_bracket_check_on', 'Red frame around the prompt box while &lt; and &gt; don\'t match', 'With a missing &gt; Swarm fills in no wildcards from there on and says nothing: the model gets the tags as text.')}
                 ${row('toolbox_colours_on', 'Colours: &lt;var:c1&gt; a main colour, &lt;var:c2&gt; a colour that goes with it', 'Picked per image from the colour list (colours.txt in the extension folder).')}
                 ${row('toolbox_pairs_on', 'Pairs: two variables get the two texts in random order, per image', 'Eg &lt;var:L&gt; and &lt;var:R&gt;: one gets the first text, the other the second, or the other way round.')}
                 <table class="toolbox-pairs">
@@ -236,6 +237,7 @@ class ToolboxUI {
             getRequiredElementById('toolbox_keys_on').checked = s.keys;
             getRequiredElementById('toolbox_prompt_edit_on').checked = s.prompt_edit;
             getRequiredElementById('toolbox_prompt_edit_copy').checked = s.prompt_edit_copy;
+            getRequiredElementById('toolbox_bracket_check_on').checked = s.bracket_check;
             getRequiredElementById('toolbox_lock_bar_on').checked = s.lock_previews_bar;
             getRequiredElementById('toolbox_delete_fallback_on').checked = s.delete_fallback;
             getRequiredElementById('toolbox_stop_restore_on').checked = s.stop_restore;
@@ -273,6 +275,7 @@ class ToolboxUI {
             keys: getRequiredElementById('toolbox_keys_on').checked,
             prompt_edit: getRequiredElementById('toolbox_prompt_edit_on').checked,
             prompt_edit_copy: getRequiredElementById('toolbox_prompt_edit_copy').checked,
+            bracket_check: getRequiredElementById('toolbox_bracket_check_on').checked,
             lock_previews_bar: getRequiredElementById('toolbox_lock_bar_on').checked,
             delete_fallback: getRequiredElementById('toolbox_delete_fallback_on').checked,
             stop_restore: getRequiredElementById('toolbox_stop_restore_on').checked,
@@ -395,6 +398,7 @@ class ToolboxUI {
         }
         this.applyRestartButton();
         this.applyPromptEdit();
+        this.applyBracketCheck();
         this.applyBarLock();
     }
 
@@ -559,6 +563,36 @@ class ToolboxUI {
         else if (key == 'e') {
             getRequiredElementById('alt_interrupt_button').click();
         }
+    }
+
+    // ---------- Red frame for unmatched < > in the prompt ----------
+
+    /** Whether every < has its > (and the other way round), nested tags included. */
+    static bracketsMatch(text) {
+        let depth = 0;
+        for (let char of text) {
+            if (char == '<') {
+                depth++;
+            }
+            else if (char == '>') {
+                depth--;
+                if (depth < 0) {
+                    return false;
+                }
+            }
+        }
+        return depth == 0;
+    }
+
+    /** Starts watching the prompt box (once) and shows the present state. */
+    applyBracketCheck() {
+        let prompt = getRequiredElementById('alt_prompt_textbox');
+        if (!this.bracketWatch) {
+            this.bracketWatch = () => prompt.classList.toggle('toolbox-brackets-wrong', !!this.settings.bracket_check && !ToolboxUI.bracketsMatch(prompt.value));
+            prompt.addEventListener('input', this.bracketWatch);
+            prompt.addEventListener('change', this.bracketWatch);
+        }
+        this.bracketWatch();
     }
 
     // ---------- Prompt edit mode in the negative box ----------

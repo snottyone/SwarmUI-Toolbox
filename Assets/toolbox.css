@@ -30,21 +30,33 @@
     position: absolute;
     right: 0.25rem;
     bottom: 0.25rem;
-    padding: 0 0.4rem;
+    /* fixed size: the symbols are drawn in very different widths, depending on the browser's font */
+    box-sizing: border-box;
+    width: 2.2rem;
     min-width: 0;
-    line-height: 1.4;
+    height: 1.7rem;
+    padding: 0;
+    line-height: 1;
     font-size: 1rem;
+    text-align: center;
+    overflow: hidden;
     z-index: 2;
 }
 #alt_negativeprompt_textbox.toolbox-has-edit-button {
-    padding-right: 2.2rem;
+    padding-right: 2.7rem;
 }
-/* Copy-to-prompt button: left of the edit button, only in edit mode */
+/* Copy-to-prompt button: left of the edit button with a gap (the edit button drops the text), only in edit mode */
 .toolbox-copy-button {
-    right: 2.2rem;
+    right: 3.25rem;
 }
 #alt_negativeprompt_textbox.toolbox-has-edit-button.toolbox-editing {
-    padding-right: 4.2rem;
+    padding-right: 5.7rem;
+}
+/* Unmatched < > in the prompt */
+#alt_prompt_textbox.toolbox-brackets-wrong {
+    outline: 2px solid #e02020 !important;
+    outline-offset: 0;
+    border-color: #e02020 !important;
 }
 /* Edit mode: amber frame, amber button */
 #alt_negativeprompt_textbox.toolbox-editing {
@@ -199,7 +211,7 @@
 .picbox-info { grid-column: 2 / -1; white-space: pre-wrap; font-size: 0.85em; opacity: 0.75; padding-bottom: 4px; max-width: 90vw; }
 .picbox-empty { padding: 1rem; opacity: 0.7; }
 .toolbox-section { margin-top: 1rem; }
-.picbox-toolbox-buttons { padding: 0 !important; margin-left: auto; }
+.picbox-toolbox-buttons { padding: 0 !important; }
 .picbox-label { white-space: nowrap; }
 .picbox-tool input.picbox-range { width: 12rem; height: 24px; background: transparent !important; --range-thumb-width: 14px; --range-thumb-height: 22px; }
 .picbox-tool input.picbox-range::-moz-range-track { background: var(--light-border, #555) !important; height: 4px; border-radius: 2px; }

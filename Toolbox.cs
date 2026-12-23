@@ -302,6 +302,9 @@ public class ToolboxSettings
     /// <summary>Edit mode starts with a copy of the prompt.</summary>
     public bool PromptEditCopy = true;
 
+    /// <summary>Red frame around the prompt box while its &lt; and &gt; don't match (Swarm then leaves the tags unfilled, without a message).</summary>
+    public bool BracketCheck = true;
+
     /// <summary>The bar between the picture and the previews can't be moved.</summary>
     public bool LockPreviewsBar = true;
 
@@ -380,6 +383,7 @@ public class ToolboxSettings
             Keys = json.Value<bool?>("keys") ?? false,
             PromptEdit = json.Value<bool?>("prompt_edit") ?? true,
             PromptEditCopy = json.Value<bool?>("prompt_edit_copy") ?? true,
+            BracketCheck = json.Value<bool?>("bracket_check") ?? true,
             LockPreviewsBar = json.Value<bool?>("lock_previews_bar") ?? true,
             DeleteFallback = json.Value<bool?>("delete_fallback") ?? true,
             StopRestore = json.Value<bool?>("stop_restore") ?? true,
@@ -504,6 +508,7 @@ public class ToolboxSettings
             ["keys"] = Keys,
             ["prompt_edit"] = PromptEdit,
             ["prompt_edit_copy"] = PromptEditCopy,
+            ["bracket_check"] = BracketCheck,
             ["lock_previews_bar"] = LockPreviewsBar,
             ["delete_fallback"] = DeleteFallback,
             ["stop_restore"] = StopRestore,
