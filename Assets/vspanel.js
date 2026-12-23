@@ -1619,7 +1619,10 @@ class VSPanelUI {
             // owner: "music field is a joke, NOTHING fits in there" - full width, a box that wraps, resizable like Action
             return `<div class="vsp-f full"><label for="${id}">${label}</label><textarea id="${id}" rows="3" ${data} data-box="${clipId}:music">${this.esc(value)}</textarea></div>`;
         }
-        return `<div class="vsp-f${['subjects', 'kept', 'sound'].includes(fl.name) ? ' full' : ''}"><label for="${id}">${label}</label><input type="text" id="${id}" ${data} value="${this.esc(value)}"></div>`;
+        if (fl.name == 'kept') { // owner 2026-12-23: "a one-liner that doesn't expand" - as Action and Music
+            return `<div class="vsp-f full"><label for="${id}">${label}</label><textarea id="${id}" rows="3" ${data} data-box="${clipId}:kept">${this.esc(value)}</textarea></div>`;
+        }
+        return `<div class="vsp-f${['subjects', 'sound'].includes(fl.name) ? ' full' : ''}"><label for="${id}">${label}</label><input type="text" id="${id}" ${data} value="${this.esc(value)}"></div>`;
     }
 
     promptSection(clip, i) {
