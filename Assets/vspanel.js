@@ -893,6 +893,29 @@ class VSPanelUI {
         return d.subfolder ? `${d.subfolder}/${d.name}` : d.name;
     }
 
+    /** The node pack's timeline keeps its switches and seeds in this browser, not in the workflow, and puts its remembered seeds over the
+     * file's. Owner 2026-12-23: "Yes, set them too": clips 1..n enabled, locks closed, the file's seeds, old Approve marks cleared.
+     * The timeline reads them when the page loads. */
+    setTimeline(seeds) {
+        let read = key => {
+            try {
+                return JSON.parse(localStorage.getItem(key)) || {};
+            }
+            catch (e) {
+                return {}; // unreadable: the timeline could not use it either, it is written anew
+            }
+        };
+        let modes = read('h3studio_seedmode'), kept = read('h3studio_seeds');
+        seeds.forEach((seed, k) => {
+            modes[k + 1] = 'fixed';
+            kept[k + 1] = seed;
+        });
+        localStorage.setItem('h3studio_enabled', JSON.stringify(seeds.map((s, k) => k + 1)));
+        localStorage.setItem('h3studio_seedmode', JSON.stringify(modes));
+        localStorage.setItem('h3studio_seeds', JSON.stringify(kept));
+        localStorage.setItem('h3studio_approved', '[]');
+    }
+
     /** "Save as Comfy workflow": the open project (as it is on screen) as a ComfyUI workflow with locked joins, beside the projects. */
     async saveWorkflow() {
         try {
@@ -943,9 +966,10 @@ class VSPanelUI {
             }
             let workflow = VSWorkflow.build({ clips, files, pictures, width: size.width, height: size.height, shift: parseFloat(on('sigmashift') ?? '12'), negative });
             let saved = await this.request('VSPanelWorkflowSave', { name, data: JSON.stringify(workflow, null, 1), replace: true });
+            this.setTimeline(clips.map(c => c.seed));
             let frames = clips.map((c, k) => VSWorkflow.newFrames(c.seconds, k == 0));
             let notes = [`Clips: ${clips.map((c, k) => `${c.index} = ${this.tenth(frames[k] / VSWorkflow.FPS)} s`).join(', ')} (H3 only does certain lengths, rounded up)`,
-                `Seeds in the file: ${clips.map(c => c.seed).join(', ')}${randomSeed ? ' (Swarm is set to random, these are new)' : ''}`];
+                `Seeds: ${clips.map(c => c.seed).join(', ')}${randomSeed ? ' (Swarm is set to random, these are new)' : ''}`];
             if (size.width != wanted.width || size.height != wanted.height) {
                 notes.push(`Size: ${size.width} × ${size.height} instead of ${wanted.width} × ${wanted.height} (steps of 32)`);
             }
@@ -954,7 +978,7 @@ class VSPanelUI {
                 notes.push(`Not in the workflow: the LoRAs picked in Swarm's own LoRA list (${ownLoras.join(', ')})`);
             }
             let pop = this.popup(`<span style="font-weight:600">Workflow saved</span>`, `<div class="vsp-saveas"><label>File<input type="text" readonly value="${this.esc(saved.path)}"></label>`
-                + `<div>Drag this file onto the ComfyUI canvas, click "Disabled" above every segment in the timeline so that it says "Enabled", then ComfyUI's Run.</div>`
+                + `<div>1. Reload this page (F5) - the timeline reads its switches and seeds only then.<br>2. Drag the file onto the ComfyUI canvas.<br>3. Click ComfyUI's Run (the timeline's orange Generate always takes new seeds).</div>`
                 + notes.map(t => `<div class="vsp-soft">${this.esc(t)}</div>`).join('') + `</div>`);
             pop.style.inset = '30% 25% auto 25%';
         }
