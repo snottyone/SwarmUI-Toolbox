@@ -1,0 +1,238 @@
+/** VS Panel: "Save as Comfy workflow" (owner 2026-12-23: going from the panel to the ComfyUI workflow by hand "is horrible").
+ * Turns the open project into a ComfyUI workflow for the node pack ComfyUI-H3-TimelineLongVideos (locked joins: the end of a clip is
+ * the fixed start of the next one). Only the pack's node names and fields are used here, none of its code.
+ * What the workflow cannot do is never left out silently: collect() lists it and nothing is written. */
+class VSWorkflow {
+    static get FPS() { return 24; }
+
+    /** The pack locks 39 + 51 x n frames. The panel's overlap goes to the nearest of these (owner: "sounds good"). */
+    static lockFrames(overlap) {
+        return [39, 90, 141].reduce((best, n) => Math.abs(n - overlap) < Math.abs(best - overlap) ? n : best);
+    }
+
+    /** Frames of new picture a clip gets: the first clip on H3's 17n+5 grid, the later ones in steps of 51 (both rounded up by the pack). */
+    static newFrames(seconds, first) {
+        let frames = Math.max(first ? 5 : 17, Math.ceil(seconds * VSWorkflow.FPS - 1e-6));
+        return first ? 5 + Math.ceil((frames - 5) / 17) * 17 : Math.ceil(frames / 51) * 51;
+    }
+
+    /** Swarm writes MiniMax/name, ComfyUI lists MiniMax\name.safetensors. Returns ComfyUI's spelling, or null when it is not in the list. */
+    static match(list, name) {
+        let norm = n => `${n}`.replace(/\\/g, '/').replace(/\.(safetensors|sft|gguf)$/i, '').toLowerCase();
+        return (list || []).find(n => norm(n) == norm(name)) ?? null;
+    }
+
+    /** Reads the project's clips. Returns {clips, problems}: problems = everything the workflow cannot do, one line each.
+     * text(i) = clip i's prompt; picture(ref) = the reference's path among the project pictures. */
+    static collect(doc, parts, seed, text, picture) {
+        let problems = [], clips = [], stageId = 0;
+        if ((doc.audioTracks || []).length) {
+            problems.push('The project has its own audio tracks.');
+        }
+        if (parts.segs.some(s => s.kind == 'voice')) {
+            problems.push('The prompt has voice sections.');
+        }
+        let previous = null, previousIndex = -1;
+        (doc.clips || []).forEach((clip, i) => {
+            let bad = why => problems.push(`Clip ${i}: ${why}`);
+            let firstId = stageId;
+            let stages = clip.stages || [];
+            stageId += stages.length;
+            if (clip.skipped) {
+                return;
+            }
+            let active = stages.map((s, si) => ({ s, si })).filter(x => !x.s.skipped);
+            if (active.length != 1) {
+                bad(active.length ? `${active.length} stages, the workflow has one per clip` : 'no stage');
+                return;
+            }
+            let { s: stage, si } = active[0];
+            if (!/^MiniMax[\/\\]/i.test(stage.model || '')) bad(`the model ${stage.model || '(none)'} is not a MiniMax H3 model`);
+            if (Number(stage.upscale ?? 1) != 1) bad('upscaling');
+            if (clip.useSeedVr) bad('SeedVR upscaling');
+            if (clip.initVideo) bad('a source video');
+            if (clip.retake) bad('a retake');
+            if (clip.audioOnly) bad('audio only');
+            if (clip.uploadedAudio || (clip.audioSource || 'Native') != 'Native') bad('its own audio');
+            if (clip.clipLengthFromAudio || clip.clipLengthFromControlNet) bad('a length taken from audio or a control signal');
+            if ((clip.icLoras || []).length) bad('IC LoRAs');
+            if ((clip.keyframes || []).length) bad('keyframes');
+            if ((clip.h3TextEncoder || 'default') != 'default') bad(`the text encoder ${clip.h3TextEncoder}`);
+            if ((clip.h3ReferenceImageSize || 'match') != 'match') bad(`the reference image size '${clip.h3ReferenceImageSize}'`);
+            if ((clip.refFraming || 'crop') != 'crop') bad(`the reference framing '${clip.refFraming}'`);
+            if (Number(stage.h3AttentionWindowSeconds || 0) > 0) bad('an attention window');
+            if (stage.useSparseAttentionEnabled && (stage.useSparseAttention || 'None') != 'None') bad(`sparse attention (${stage.useSparseAttention})`);
+            if (parts.segs.some(s => s.kind == 'videoclip' && s.idx == i && s.win !== null)) bad('texts for parts of the clip');
+            if (previous && (previous.boundaryOut || 'cut') != 'continue') {
+                problems.push(`Clip ${previousIndex}: the join to Clip ${i} is '${previous.boundaryOut || 'cut'}', the workflow only has 'continue'`);
+            }
+            let body = text(i);
+            if (!body) {
+                bad('no text');
+            }
+            else {
+                let tag = body.match(/<(?!Picture \d+>)[^<>]+>/i);
+                if (tag) bad(`${tag[0]} in the text, ComfyUI does not know that`);
+                if (/[{}]|\/\/|\/\*/.test(body)) bad('{ }, // or /* in the text, ComfyUI would change the text there');
+            }
+            let pictures = [];
+            for (let ref of clip.references || []) {
+                let path = ref.kind == 'image' && ref.source == 'Upload' ? picture(ref) : null;
+                if (ref.kind != 'image') bad(`a ${ref.kind} reference`);
+                else if (ref.source != 'Upload') bad(`a reference taken from ${ref.source}`);
+                else if (!path) bad(`the reference ${ref.uploadedMedia?.fileName || ''} is not a project picture`);
+                else if (Number(ref.mediaScale ?? 1) != 1) bad('a scaled reference');
+                else pictures.push(path);
+            }
+            if (pictures.length > 9) bad(`${pictures.length} pictures, the workflow takes 9`);
+            clips.push({
+                index: i, text: body || '', pictures, seconds: Number(clip.duration), model: stage.model,
+                loras: (stage.loras || []).filter(l => l.name && l.name != 'None').map(l => ({ name: l.name, weight: Number(l.weight ?? 1) })),
+                attention: stage.modelAttentionBackendEnabled ? stage.modelAttentionBackend : null,
+                steps: Number(stage.steps), cfg: Number(stage.cfgScale), sampler: stage.sampler, scheduler: stage.scheduler,
+                seed: seed + 42 + firstId + si, // VideoStages' VideoSamplerSeed.cs
+                lock: previous ? VSWorkflow.lockFrames(Number(previous.boundaryOutOverlap ?? 39)) : 39
+            });
+            previous = clip;
+            previousIndex = i;
+        });
+        if (!clips.length && !problems.length) {
+            problems.push('There is no clip to save.');
+        }
+        clips.forEach((c, k) => {
+            if (k && clips[k - 1].seconds && VSWorkflow.newFrames(clips[k - 1].seconds, k == 1) + (k > 1 ? clips[k - 1].lock : 0) < c.lock) {
+                problems.push(`Clip ${clips[k - 1].index}: shorter than the ${c.lock} frames that the next clip takes over`);
+            }
+        });
+        return { clips, problems };
+    }
+
+    /** Puts ComfyUI's own names in place and checks every choice against its lists. lists = {unet, lora, vae, clip, attention, sampler, scheduler}. */
+    static resolve(clips, lists) {
+        let problems = [];
+        let need = (list, name, what) => {
+            let found = VSWorkflow.match(list, name);
+            if (found === null) {
+                problems.push(`ComfyUI on this PC does not list ${what} ${name}.`);
+            }
+            return found;
+        };
+        let files = {
+            clip: need(lists.clip, 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', 'the text encoder'),
+            vae: need(lists.vae, 'MiniMaxH3/minimax_h3_video_vae_int8_convrot.safetensors', 'the video VAE'),
+            audioVae: need(lists.vae, 'MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors', 'the audio VAE')
+        };
+        for (let c of clips) {
+            c.model = need(lists.unet, c.model, `Clip ${c.index}'s model`);
+            for (let l of c.loras) {
+                l.name = need(lists.lora, l.name, `Clip ${c.index}'s LoRA`);
+            }
+            if (c.attention) need(lists.attention, c.attention, `Clip ${c.index}'s attention`);
+            need(lists.sampler, c.sampler, `Clip ${c.index}'s sampler`);
+            need(lists.scheduler, c.scheduler, `Clip ${c.index}'s scheduler`);
+        }
+        return { files, problems };
+    }
+
+    /** The workflow as ComfyUI saves it. o = {clips, files, pictures: {path: name in ComfyUI's input folder}, width, height, shift, negative}. */
+    static build(o) {
+        let nodes = [], links = [], n = o.clips.length;
+        let add = (type, pos, size, widgets, ins, outs, title) => {
+            let node = {
+                id: nodes.length + 1, type, pos, size, flags: {}, order: nodes.length, mode: 0,
+                inputs: ins.map(([name, t]) => Object.assign({ name, type: t, link: null }, type.startsWith('H3Studio') ? { shape: 7 } : {})),
+                outputs: outs.map(([name, t]) => ({ name, type: t, links: [] })),
+                properties: { 'Node name for S&R': type }, widgets_values: widgets
+            };
+            if (title) {
+                node.title = title;
+            }
+            nodes.push(node);
+            return node;
+        };
+        let link = (from, out, to, name) => {
+            let at = to.inputs.findIndex(i => i.name == name);
+            let id = links.length + 1;
+            to.inputs[at].link = id;
+            from.outputs[out].links.push(id);
+            links.push([id, from.id, out, to.id, at, to.inputs[at].type]);
+        };
+        // left column: loaders, then the LoRAs, then the pictures
+        let y = -1500;
+        let left = (type, height, widgets, ins, outs, title) => {
+            let node = add(type, [-900, y], [400, height], widgets, ins, outs, title);
+            y += height + 50;
+            return node;
+        };
+        let model = [['model', 'MODEL']], modelOut = [['MODEL', 'MODEL']];
+        let clipNode = left('CLIPLoader', 110, [o.files.clip, 'minimax', 'default'], [], [['CLIP', 'CLIP']]);
+        let vae = left('VAELoader', 60, [o.files.vae], [], [['VAE', 'VAE']], 'Video VAE');
+        let audioVae = left('VAELoader', 60, [o.files.audioVae], [], [['VAE', 'VAE']], 'Audio VAE');
+        let made = {};
+        let once = (key, make) => made[key] ??= make();
+        let modelFor = c => {
+            let key = c.model;
+            let node = once(key, () => {
+                let unet = left('UNETLoader', 90, [c.model, 'default'], [], modelOut);
+                let shift = left('MiniMaxH3SigmaShift', 90, [o.shift, 3], model, modelOut);
+                link(unet, 0, shift, 'model');
+                return shift;
+            });
+            for (let [li, l] of c.loras.entries()) {
+                let chain = d => JSON.stringify([d.model, d.loras.slice(0, li + 1)]);
+                let used = o.clips.filter(d => d.loras.length > li && chain(d) == chain(c)).map(d => d.index).join(', ');
+                key += `|${l.name}:${l.weight}`;
+                let before = node;
+                node = once(key, () => {
+                    let lora = left('LoraLoaderModelOnly', 90, [l.name, l.weight], model, modelOut, `LoRA for clip ${used}`);
+                    link(before, 0, lora, 'model');
+                    return lora;
+                });
+            }
+            if (c.attention) {
+                let before = node;
+                node = once(`${key}|attention ${c.attention}`, () => {
+                    let att = left('ModelAttentionBackend', 60, [c.attention], model, modelOut);
+                    link(before, 0, att, 'model');
+                    return att;
+                });
+            }
+            return node;
+        };
+        let models = o.clips.map(modelFor);
+        let pictures = {};
+        for (let path of new Set(o.clips.flatMap(c => c.pictures))) {
+            pictures[path] = left('LoadImage', 340, [o.pictures[path], 'image'], [], [['IMAGE', 'IMAGE'], ['MASK', 'MASK']]);
+        }
+        let clipOuts = [['model (passthrough)', 'MODEL'], ['clip (passthrough)', 'CLIP'], ['vae (passthrough)', 'VAE'], ['audio_vae (passthrough)', 'VAE'],
+            ['latent (for next segment)', 'LATENT'], ['Video frames', 'IMAGE'], ['Audio', 'AUDIO'], ['video (AV combined)', 'VIDEO']];
+        let segments = o.clips.map((c, k) => {
+            let refs = Array.from({ length: Math.min(9, c.pictures.length + 1) }, (_, r) => [`ref_images.ref_image_${r}`, 'IMAGE']);
+            let node = add('H3StudioContextKSampler', [-400 + 480 * k, -1500], [430, 1300],
+                [c.text, o.negative, k + 1, c.seconds, o.width, o.height, c.seed, 'fixed', c.steps, c.cfg, c.sampler, c.scheduler, c.lock, ''],
+                [['model', 'MODEL'], ['clip', 'CLIP'], ['vae', 'VAE'], ['audio_vae', 'VAE'], ['context_latent', 'LATENT'], ['first_frame', 'IMAGE'], ['last_frame', 'IMAGE'], ...refs],
+                clipOuts, `Clip ${c.index}`);
+            link(models[k], 0, node, 'model');
+            link(clipNode, 0, node, 'clip');
+            link(vae, 0, node, 'vae');
+            link(audioVae, 0, node, 'audio_vae');
+            c.pictures.forEach((p, r) => link(pictures[p], 0, node, `ref_images.ref_image_${r}`));
+            return node;
+        });
+        let timeline = add('H3StudioTimeline', [-400, -140], [Math.max(1694, 480 * n), 554], [true, ''],
+            Array.from({ length: n + 1 }, (_, k) => [`segs.seg_${k}`, 'LATENT']), [['latent (all segments → assembler)', 'LATENT']]);
+        let join = add('H3StudioAssemble', [-400 + 480 * n + 40, -1500], [420, 460], [true, true, 'h3_studio/final', 18, n, ''],
+            [['vae', 'VAE'], ['audio_vae', 'VAE'], ['timeline_latent', 'LATENT']],
+            [['Video frames', 'IMAGE'], ['Audio', 'AUDIO'], ['video latent', 'LATENT'], ['audio latent', 'LATENT'], ['video (AV combined)', 'VIDEO']], 'Joins and saves the video');
+        segments.forEach((s, k) => {
+            if (k) {
+                link(segments[k - 1], 4, s, 'context_latent');
+            }
+            link(s, 4, timeline, `segs.seg_${k}`);
+        });
+        link(vae, 0, join, 'vae');
+        link(audioVae, 0, join, 'audio_vae');
+        link(timeline, 0, join, 'timeline_latent');
+        return { id: crypto.randomUUID?.() ?? `vsp-${Date.now()}`, revision: 0, last_node_id: nodes.length, last_link_id: links.length, nodes, links, groups: [], config: {}, extra: {}, version: 0.4 };
+    }
+}
