@@ -417,11 +417,14 @@ class VSPanelUI {
         return out;
     }
 
-    cameraText(move, amplitude, speed) {
+    /** 'of' = free text right after the movement: "holds a static shot" + "of the woman's face" (owner 2026-12-23: "so i could add stuff to the
+     * camera setup, and that worked like a charm"). */
+    cameraText(move, amplitude, speed, of) {
         if (!(move || '').trim()) {
             return '';
         }
-        return ['The camera', move.trim(), ...[amplitude, speed].map(p => (p || '').trim()).filter(p => p)].join(' ') + '.';
+        of = (of || '').trim().replace(/\.+$/, ''); // the sentence gets its own dot
+        return ['The camera', move.trim(), ...[of, amplitude, speed].map(p => (p || '').trim()).filter(p => p)].join(' ') + '.';
     }
 
     tidy(text) {
@@ -441,7 +444,7 @@ class VSPanelUI {
         }
         let vals = f.values || {};
         if (field.kind == 'camera') {
-            return this.cameraText(vals.camera, vals.amplitude, vals.speed);
+            return this.cameraText(vals.camera, vals.amplitude, vals.speed, vals.camera_of);
         }
         return vals[field.name] ?? field.def;
     }
@@ -471,7 +474,7 @@ class VSPanelUI {
                 continue;
             }
             if (fl.kind == 'camera') {
-                Object.assign(f.values, { camera: '', amplitude: '', speed: '' });
+                Object.assign(f.values, { camera: '', camera_of: '', amplitude: '', speed: '' });
             }
             else if (this.CARRIED.includes(fl.name) && before[fl.name]) {
                 f.values[fl.name] = before[fl.name];
@@ -1604,7 +1607,8 @@ class VSPanelUI {
         let id = `vsp_fld_${fl.name}`;
         if (fl.kind == 'camera') {
             let pick = (key, list) => `<select data-val="${key}">${this.opts(['', ...list, { v: '\u0001', l: 'type own…' }], vals[key] ?? '')}</select>`;
-            return `<div class="vsp-f full"><label>Camera</label><div class="vsp-camera3">${pick('camera', this.choices.camera || [])}${pick('amplitude', this.choices.amplitude || [])}${pick('speed', this.choices.speed || [])}</div></div>`;
+            return `<div class="vsp-f full"><label>Camera</label><div class="vsp-camera3">${pick('camera', this.choices.camera || [])}${pick('amplitude', this.choices.amplitude || [])}${pick('speed', this.choices.speed || [])}</div>`
+                + `<input type="text" data-val="camera_of" style="margin-top:6px" value="${this.esc(vals.camera_of || '')}" placeholder="${vals.camera ? "of what / on what: of the woman's face" : 'of what / on what (pick a camera first)'}"${vals.camera ? '' : ' disabled'}></div>`;
         }
         let value = fl.project ? (this.proj.project_fields[fl.name] ?? fl.def) : (vals[fl.name] ?? fl.def);
         let label = fl.name[0].toUpperCase() + fl.name.substring(1) + (fl.project ? ' (project)' : '');
