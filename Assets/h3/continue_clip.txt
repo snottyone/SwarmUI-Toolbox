@@ -1,0 +1,10 @@
+subject_definitions:
+<Video 1> is the preceding clip.
+summary:
+[video continuation + reference generation] The scene goes on from the end of <Video 1>.
+retention_analysis:
+<Video 1> (continuation from its ending): fully_preserved - next beat.
+<Picture 1> ({subjects}): {retention=partially_preserved} - {kept}
+integrated_multimodal_description: {style=Cinematic} {shot} [Shot 1] {angle}. {camera} {action}
+overall_soundscape: {sound}
+non_diegetic_music: {music=N/A}

@@ -14,6 +14,8 @@ class VSPanelUI {
     constructor() {
         this.RAW = '(imported text)';
         this.TEMPLATES = ['first_clip', 'next_clip'];
+        // next_clip with the lines a "continue" clip needs; used by itself for a next_clip after a "continue" join
+        this.CONTINUED = 'continue_clip';
         this.CARRIED = ['subjects'];
         // VideoStages' aspect ratios (dimensionPresets.ts): id, label, size at side length 512
         this.ASPECTS = [['1:1', '1:1 (Square)', 512, 512], ['4:3', '4:3 (Old PC)', 576, 448], ['3:2', '3:2 (Semi-wide)', 608, 416], ['8:5', '8:5', 608, 384],
@@ -381,7 +383,7 @@ class VSPanelUI {
             }
             return (await resp.text()).replace(/\r/g, '').replace(/\n+$/, '');
         };
-        for (let name of this.TEMPLATES) {
+        for (let name of [...this.TEMPLATES, this.CONTINUED]) {
             this.templates[name] = await get(name);
         }
         let lists = {}, cur = null;
@@ -444,11 +446,11 @@ class VSPanelUI {
         return vals[field.name] ?? field.def;
     }
 
-    renderClip(f) {
+    renderClip(f, continued = false) {
         if (f.template == this.RAW) {
             return (f.raw || '').trim();
         }
-        let text = this.templates[f.template];
+        let text = this.templates[continued && f.template == 'next_clip' ? this.CONTINUED : f.template];
         if (text === undefined) {
             return `[template '${f.template}' not found]`;
         }
@@ -489,8 +491,39 @@ class VSPanelUI {
         if (!f) {
             return;
         }
-        this.setClipBody(index, this.renderClip(f));
+        this.setClipBody(index, this.renderClip(f, this.isContinued(index, doc)));
         this.markDirty();
+    }
+
+    /** Is clip index joined to the one before it with "continue"? */
+    isContinued(index, doc) {
+        return index > 0 && doc.clips[index - 1]?.boundaryOut == 'continue';
+    }
+
+    /** H3 has to be told what the clip before is for (<Video 1>, "video continuation"; from the author of VideoStages, 2026-12-23). The lines come and go
+     * with the join, wherever it was changed. Only a text the panel itself wrote is touched, never one edited by hand. */
+    syncJoinLines(doc) {
+        let changed = false;
+        doc.clips.forEach((clip, i) => {
+            let f = this.proj.fields[clip.id];
+            if (f?.template != 'next_clip' || !this.templates[this.CONTINUED]) {
+                return;
+            }
+            let continued = this.isContinued(i, doc);
+            if (this.clipBody(i) === this.renderClip(f, !continued).trim()) {
+                this.setClipBody(i, this.renderClip(f, continued));
+                changed = true;
+            }
+        });
+        if (changed) {
+            this.markDirty();
+        }
+    }
+
+    /** Clip i's text for the Comfy workflow: there the frames are locked and no <Video 1> is handed over, so without those lines. */
+    workflowText(i, doc) {
+        let f = this.proj.fields[doc.clips[i].id], body = this.clipBody(i);
+        return f?.template == 'next_clip' && body === this.renderClip(f, true).trim() ? this.renderClip(f).trim() : body;
     }
 
     // ---------- pictures ----------
@@ -1070,7 +1103,7 @@ class VSPanelUI {
             if (randomSeed) {
                 seed = Math.floor(Math.random() * 2147483647);
             }
-            let { clips, problems } = VSWorkflow.collect(doc, this.splitPrompt(this.promptInput().value), seed, i => this.clipBody(i),
+            let { clips, problems } = VSWorkflow.collect(doc, this.splitPrompt(this.promptInput().value), seed, i => this.workflowText(i, doc),
                 ref => this.proj.pictures.find(p => this.baseName(p) == ref.uploadedMedia?.fileName));
             let fps = Math.round(parseFloat(this.fpsInput()?.value) || 24);
             if (fps != VSWorkflow.FPS) {
@@ -1281,8 +1314,13 @@ class VSPanelUI {
         }
         let problems = [];
         let pictures = (file.pictures || []).map(p => this.localPath(p));
-        let fieldList = (file.clips || []).map(c => {
+        let continued = [];
+        let fieldList = (file.clips || []).map((c, i) => {
             c = JSON.parse(JSON.stringify(c));
+            if (c.template == this.CONTINUED) {
+                c.template = 'next_clip'; // here the join says it; a builder project has no joins, so it is set below
+                continued.push(i);
+            }
             if (c.template != this.RAW && !this.templates[c.template]) {
                 problems.push(`template '${c.template}' not found - its clip is shown as text`);
             }
@@ -1305,6 +1343,9 @@ class VSPanelUI {
                 this.writePrompt(this.joinPrompt(parts));
                 for (let i = 0; i < fieldList.length; i++) {
                     this.minimaxModel(await this.addVsClip());
+                }
+                if (continued.some(i => i > 0)) {
+                    this.editDoc(d => continued.filter(i => i > 0).forEach(i => d.clips[i - 1].boundaryOut = 'continue'));
                 }
                 if (pictures.length) {
                     try {
@@ -1592,7 +1633,7 @@ class VSPanelUI {
                 + `<div class="vsp-f full"><label>Clip prompt</label><textarea rows="10" data-raw="1" data-box="${clip.id}:raw">${this.esc(txt)}</textarea></div>`;
             return this.fold('prompt', `Prompt · Clip ${i}`, 'text', inner);
         }
-        let rendered = this.renderClip(f);
+        let rendered = this.renderClip(f, this.isContinued(i, this.readDoc()));
         let outside = body !== null && body != rendered.trim();
         let inner = `<div class="vsp-grid"><div class="vsp-f"><label>Template</label><select data-tmpl="1">${this.opts(tmplOpts, f.template)}</select></div></div>`;
         if (f.template == this.RAW) {
@@ -2293,6 +2334,7 @@ class VSPanelUI {
             this.wire();
             return;
         }
+        this.syncJoinLines(doc);
         this.keepBoxHeights();
         let scroll = [...this.root.querySelectorAll('.vsp-col')].map(c => c.scrollTop);
         this.sel = Math.max(0, Math.min(this.sel, doc.clips.length - 1));
@@ -2770,7 +2812,7 @@ class VSPanelUI {
     refreshFinal(f) {
         let box = this.root.querySelector('textarea[readonly][data-box]');
         if (box && f) {
-            box.value = this.renderClip(f);
+            box.value = this.renderClip(f, this.isContinued(this.sel, this.readDoc()));
         }
         this.root.querySelector('.vsp-warn')?.remove();
     }
@@ -2791,7 +2833,7 @@ class VSPanelUI {
         let previous = this.sel > 0 ? this.proj.fields[doc.clips[this.sel - 1].id] : null;
         let fresh = this.newFields(template, previous);
         if (template == this.RAW) {
-            fresh.raw = f ? this.renderClip(f) : (this.clipBody(this.sel) || '');
+            fresh.raw = f ? this.renderClip(f, this.isContinued(this.sel, doc)) : (this.clipBody(this.sel) || '');
         }
         else if (f && f.template != this.RAW) {
             for (let key of Object.keys(fresh.values)) {

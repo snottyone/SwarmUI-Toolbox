@@ -64,7 +64,7 @@ public class Toolbox : Extension
         ScriptFiles.Add("Assets/vsworkflow.js");
         ScriptFiles.Add("Assets/vspanel.js");
         StyleSheetFiles.Add("Assets/vspanel.css");
-        OtherAssets.AddRange(["Assets/h3/first_clip.txt", "Assets/h3/next_clip.txt", "Assets/h3/choices.txt"]);
+        OtherAssets.AddRange(["Assets/h3/first_clip.txt", "Assets/h3/next_clip.txt", "Assets/h3/continue_clip.txt", "Assets/h3/choices.txt"]);
         LoadColours();
         HookVariables();
     }
