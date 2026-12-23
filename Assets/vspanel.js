@@ -999,13 +999,12 @@ class VSPanelUI {
         };
     }
 
-    /** Copies a project picture into ComfyUI's input folder, subfolder vs_panel. Returns the name ComfyUI knows it by. */
+    /** Copies a project picture into ComfyUI's input folder. Returns the name ComfyUI knows it by. Not into a subfolder: Load Image lists only
+     * the folder itself and calls the rest "Media input missing". No overwrite: ComfyUI keeps an identical file and numbers a different one. */
     async pictureToComfy(path) {
         let form = new FormData();
         form.append('image', await (await fetch(await this.image(path))).blob(), this.baseName(path));
         form.append('type', 'input');
-        form.append('subfolder', 'vs_panel');
-        form.append('overwrite', 'true');
         let answer = await fetch('/ComfyBackendDirect/upload/image', { method: 'POST', body: form });
         if (!answer.ok) {
             throw new Error(`ComfyUI did not take the picture ${this.baseName(path)} (${answer.status}).`);
