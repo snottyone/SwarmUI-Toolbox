@@ -2361,7 +2361,6 @@ class VSPanelUI {
             + `<div class="vsp-grip" data-grip="mid"></div>`
             + `<div class="vsp-right"><div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel} settings</h3>${this.clipSettings(clip, this.sel)}${this.stagesSection(clip, doc)}${this.refsSection(clip, this.sel, doc)}${this.otherSections(clip, this.sel, doc)}` : '')
             + `<h3 class="vsp-colhead" style="margin-top:16px">For all clips</h3>${this.globalSections(doc)}</div></div></div>`;
-        this.root.querySelectorAll('.vsp-col').forEach((c, i) => c.scrollTop = scroll[i] || 0);
         if (this.big && this.big.proj !== this.proj) {
             this.big = null; // another project was opened
         }
@@ -2369,6 +2368,7 @@ class VSPanelUI {
             this.root.querySelector('.vsp-right').appendChild(this.big.el); // the same element: zoom and position stay
         }
         this.wire();
+        this.root.querySelectorAll('.vsp-col').forEach((c, i) => c.scrollTop = scroll[i] || 0); // after wire(): the boxes have their heights now
         // a question or picker that is open stays open: the redraw after a changed field wiped New's "Save the changes?" and New did nothing
         if (pop && pop.dataset.at == `${this.sel}/${doc.clips.length}`) {
             this.root.appendChild(pop);
@@ -2406,7 +2406,7 @@ class VSPanelUI {
     keepBoxHeights() {
         let changed = false;
         this.root.querySelectorAll('textarea[data-box]').forEach(box => {
-            if (box.offsetHeight > 0 && this.boxh[box.dataset.box] != box.offsetHeight) {
+            if (box.offsetHeight > 0 && box.offsetHeight != box.grownTo && this.boxh[box.dataset.box] != box.offsetHeight) {
                 this.boxh[box.dataset.box] = box.offsetHeight;
                 changed = true;
             }
@@ -2414,6 +2414,26 @@ class VSPanelUI {
         if (changed) {
             this.saveJson('vsp_boxh', this.boxh);
         }
+    }
+
+    /** The clip prompt box grows with its text (owner 2026-12-23: "the prompt box should autoexpand as it gets filled up"). The height it
+     * was dragged to stays its smallest one; a height it grew to is not kept as a dragged one, so it shrinks again with the text. */
+    growPrompt() {
+        this.root.querySelectorAll('textarea[data-box$=":final"], textarea[data-raw]').forEach(box => {
+            if (!box.offsetHeight) {
+                return; // folded: done when it is opened
+            }
+            let col = box.closest('.vsp-col'), top = col?.scrollTop, kept = this.boxh[box.dataset.box];
+            box.style.height = kept ? `${kept}px` : '';
+            box.grownTo = null;
+            if (box.scrollHeight > box.clientHeight) {
+                box.style.height = `${box.scrollHeight + box.offsetHeight - box.clientHeight}px`;
+                box.grownTo = box.offsetHeight;
+            }
+            if (col) {
+                col.scrollTop = top;
+            }
+        });
     }
 
     // ---------- events ----------
@@ -2427,12 +2447,13 @@ class VSPanelUI {
                 box.style.height = `${h}px`;
             }
             new ResizeObserver(() => {
-                if (box.isConnected && box.offsetHeight > 0 && this.boxh[box.dataset.box] != box.offsetHeight) {
+                if (box.isConnected && box.offsetHeight > 0 && box.offsetHeight != box.grownTo && this.boxh[box.dataset.box] != box.offsetHeight) {
                     this.boxh[box.dataset.box] = box.offsetHeight;
                     this.saveJson('vsp_boxh', this.boxh);
                 }
             }).observe(box);
         });
+        this.growPrompt();
         root.querySelectorAll('.vsp-grip').forEach(grip => grip.addEventListener('mousedown', e => this.startDrag(e, grip)));
     }
 
@@ -2527,6 +2548,7 @@ class VSPanelUI {
             this.folds[fold.dataset.fold] = open;
             fh.querySelector('.arrow').textContent = open ? '▾' : '▸';
             this.saveJson('vsp_folds', this.folds);
+            this.growPrompt();
             return;
         }
         if (t.closest('[data-close]')) {
@@ -2974,6 +2996,7 @@ class VSPanelUI {
         window.addEventListener('mousemove', e => e.buttons == 0 && this.release(), true);
         window.addEventListener('keydown', () => this.release(), true);
         this.root.addEventListener('click', e => this.onClick(e));
+        this.root.addEventListener('input', e => e.target.dataset?.raw && this.growPrompt());
         // capture: a real pick in a select reaches it as a NON-bubbling 'change' sent by a page script (isTrusted false) -
         // a bubbling listener never heard it (owner: "change does not update the section")
         this.root.addEventListener('change', e => {
