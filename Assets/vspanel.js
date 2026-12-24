@@ -26,6 +26,16 @@ class VSPanelUI {
         this.MARKER = /\{(@?)([A-Za-z_][A-Za-z0-9_]*)(?:=([^}]*))?\}/g;
         this.EMPTY = '\x00';
         this.HELD = 'vst-browser-media:';
+        // what "Same for all clips" keeps alike; own = has an on/off switch of its own (key + 'Enabled')
+        this.SHARED = [
+            { key: 'model', text: v => this.baseName(v).replace(/\.safetensors$/i, '') || 'no model' },
+            { key: 'steps', text: v => `${v} steps` },
+            { key: 'cfgScale', text: v => `CFG ${v}` },
+            { key: 'sampler', text: v => v || 'no sampler' },
+            { key: 'scheduler', text: v => v || 'no scheduler' },
+            { key: 'modelAttentionBackend', own: true, text: v => v || 'attention backend off' },
+            { key: 'useSparseAttention', own: true, text: v => v ? `sparse attention ${v}` : 'sparse attention off' }
+        ];
         this.templates = {};
         this.choices = {};
         this.loras = null;
@@ -683,6 +693,9 @@ class VSPanelUI {
                 // owner 2026-12-22: "Yes, Euler / Beta" - as the model: the clip before it, else Euler / Beta
                 stage.sampler = prev?.sampler || 'euler';
                 stage.scheduler = prev?.scheduler || 'beta';
+            }
+            if (prev && !this.proj.perClip) {
+                (clip.stages || []).forEach((stage, si) => this.copyShared(doc.clips[index - 1].stages[si], stage));
             }
         });
     }
@@ -1812,6 +1825,49 @@ class VSPanelUI {
         this.render(true);
     }
 
+    /** Copies the settings that "Same for all clips" keeps alike (all, or only the given one) from one stage to another. */
+    copyShared(from, to, only = null) {
+        if (!from || !to || from === to) {
+            return;
+        }
+        for (let { key, own } of this.SHARED.filter(s => !only || s.key == only)) {
+            for (let k of own ? [key, `${key}Enabled`] : [key]) {
+                if (from[k] === undefined) {
+                    delete to[k];
+                }
+                else {
+                    to[k] = from[k];
+                }
+            }
+        }
+    }
+
+    /** The shared settings in which clips differ, one text per clip: ['Clip 1: comfy kitchen attention']. A clip is compared with what most
+     * clips have, with two clips the second with the first. Skipped clips do not count. */
+    clipDifferences(doc) {
+        let clips = doc.clips.map((c, i) => ({ c, i })).filter(x => x.c.skipped !== true), found = {};
+        for (let si = 0; si < Math.max(0, ...clips.map(x => (x.c.stages || []).length)); si++) {
+            let have = clips.filter(x => x.c.stages?.[si]);
+            for (let { key, own, text } of this.SHARED) {
+                let value = x => {
+                    let s = x.c.stages[si];
+                    return own ? (s[`${key}Enabled`] === true && s[key] && s[key] != 'None' ? `${s[key]}` : '') : `${s[key] ?? ''}`;
+                };
+                let counts = new Map();
+                have.forEach(x => counts.set(value(x), (counts.get(value(x)) || 0) + 1));
+                let usual = [...counts].reduce((a, b) => b[1] > a[1] ? b : a, ['', 0])[0];
+                have.filter(x => value(x) != usual).forEach(x => (found[x.i] ??= []).push(text(value(x)) + (si ? ` (S${si})` : '')));
+            }
+        }
+        return Object.keys(found).map(i => `Clip ${i}: ${found[i].join(', ')}`);
+    }
+
+    /** Beside the Generate buttons, so that a leftover in one clip cannot hide. */
+    differHtml(doc) {
+        let list = this.clipDifferences(doc);
+        return list.length ? `<span class="vsp-differ" title="${this.esc('The clips do not all have the same settings:\n' + list.join('\n'))}">⚠ ${this.esc(list.join(' · '))}</span>` : '';
+    }
+
     stagesSection(clip, doc) {
         let models = this.videoModels();
         let samplers = this.selectOptions('input_sampler'), schedulers = this.selectOptions('input_scheduler'), ups = this.selectOptions('input_refinerupscalemethod');
@@ -1848,6 +1904,10 @@ class VSPanelUI {
                 + `<div class="vsp-hint" style="margin-top:6px">LoRAs</div>${loras || '<div class="vsp-hint">none</div>'}`
                 + `<button class="vsp-btn small" data-addlora="${si}" style="margin-top:6px">+ Add LoRA</button></div>`;
         }).join('');
+        if (doc.clips.length > 1) {
+            // owner 2026-12-24: "are we sure it's a good idea not applying that sort of setting to all clips?"
+            inner = `<label class="vsp-toggle" title="On: a change of model, steps, CFG, sampler, scheduler or attention here goes to all clips. Turning it on changes nothing by itself."><input type="checkbox" data-same="1"${this.proj.perClip ? '' : ' checked'}> Same for all clips <span class="vsp-soft">(model, steps, CFG, sampler, scheduler, attention)</span></label>` + inner;
+        }
         let sum = (clip.stages || []).map((s, si) => `S${si}: ${this.baseName(s.model || '')} · ${s.steps} steps · CFG ${s.cfgScale} · ${(s.loras || []).length} LoRA`).join(' | ');
         return this.fold('stages', `Stages · ${(clip.stages || []).length}`, sum, inner, true, `<button class="vsp-btn small" data-addstage="1">+ Add stage</button>`);
     }
@@ -2453,7 +2513,7 @@ class VSPanelUI {
             + `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle?.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>`
             + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button><button class="vsp-btn" data-act="workflow" title="Saves the project as a ComfyUI workflow with locked joins (node pack ComfyUI-H3-TimelineLongVideos) into the Comfy tab's Workflows bar">Save as Comfy workflow</button>`
             + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
-            + `<span class="vsp-spacer"></span><button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">Generate without VS</button><button class="vsp-btn em big" data-act="generate">Generate</button><button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
+            + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">Generate without VS</button><button class="vsp-btn em big" data-act="generate">Generate</button><button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
             + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button></div>`
             + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
@@ -2822,6 +2882,11 @@ class VSPanelUI {
 
     onChange(e) {
         let t = e.target;
+        if (t.dataset.same) {
+            this.proj.perClip = !t.checked; // for the open project, not in its file: a project always opens with it on
+            this.saveProj();
+            return;
+        }
         if (t.dataset.enable) {
             let toggle = document.getElementById('input_group_content_videostages_toggle');
             if (toggle && toggle.checked != t.checked) {
@@ -2949,6 +3014,10 @@ class VSPanelUI {
                 }
                 else {
                     stage[key] = value;
+                }
+                let shared = key.replace(/Enabled$/, '');
+                if (!this.proj.perClip && this.SHARED.some(s => s.key == shared)) {
+                    d.clips.forEach(other => this.copyShared(stage, other.stages?.[si], shared));
                 }
             });
             this.render(true);

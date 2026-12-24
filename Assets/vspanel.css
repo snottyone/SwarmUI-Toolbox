@@ -100,3 +100,4 @@
 .vsp-openbtn { cursor: pointer; }
 #vsp select.vsp-off { opacity: .55; }
 #vsp .vsp-btn:disabled { opacity: .45; cursor: default; }
+#vsp .vsp-differ { font-size: 13px; color: #e0b060; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
