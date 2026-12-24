@@ -302,7 +302,80 @@ Object.assign(VSPanelUI.prototype, {
             + (film?.video ? `<div class="vsp-hint">${this.shortName(t.pick)} ✓ ${this.esc(this.videoLine(film, doc))}</div>` : '')
             + `<div class="vsp-takeact"><button class="vsp-btn em" data-redo="${i}">${VSWorkflow.isVideo(clip) ? 'Use this video' : versions.some(v => v.done) ? 'Redo this clip' : 'Make this clip'}</button>`
             + (pencil ? `<button class="vsp-btn" data-pencil="1" title="Prepare the next prompt while this one is running">✎</button><span class="vsp-soft">${this.shortName(run.version)} is running, its fields are locked</span>` : '')
-            + (run && !pencil && !this.isVersion(t.view) ? `<span class="vsp-amber">✎ next prompt, ${this.shortName(run.version)} is running</span>` : '') + `</div>`;
+            + (run && !pencil && !this.isVersion(t.view) ? `<span class="vsp-amber">✎ next prompt, ${this.shortName(run.version)} is running</span>` : '') + `</div>`
+            + (run && (t.view == run.version || !this.isVersion(t.view)) ? '<div data-livespot="1"></div>' : '');
+    },
+
+    // ---------- the moving preview of the running clip (owner 2026-12-24: "i want a preview the size of swarm's in the panel, the going back and
+    // forth is a bit ppintless", "make it open between those", "and close again when gen is finished") ----------
+
+    /** Swarm hands every progress message and result to internalHandleData; the first message of a run carries its info, and so which kept clip it is. */
+    hookLive() {
+        let original = mainGenHandler.internalHandleData, panel = this;
+        mainGenHandler.internalHandleData = function(data, ...rest) {
+            let result = original.call(this, data, ...rest);
+            panel.liveData(data);
+            return result;
+        };
+    },
+
+    liveData(data) {
+        let p = data.gen_progress;
+        if (p) {
+            let kept = this.keptOf(p.metadata)?.join('/');
+            if (kept) {
+                this.live = { kept, request: p.request_id, el: this.liveBox() };
+                this.showLive();
+            }
+            if (!this.live || this.live.request != p.request_id) {
+                return;
+            }
+            let img = this.live.el.querySelector('img');
+            if (p.preview) {
+                img.src = p.preview;
+                this.live.el.classList.add('has');
+            }
+            if (p.overall_percent !== undefined) {
+                this.live.el.querySelector('.all').style.width = `${p.overall_percent * 100}%`;
+                this.live.el.querySelector('.now').style.width = `${(p.current_percent || 0) * 100}%`;
+            }
+        }
+        else if (data.image && this.live && this.live.request == data.request_id) {
+            this.live.el.remove();
+            this.live = null;
+            this.watchRun(); // else the version is shown as finished only at the next look
+        }
+    },
+
+    liveBox() {
+        let el = document.createElement('div');
+        el.className = 'vsp-live';
+        el.innerHTML = `<div class="bars"><div class="all"></div><div class="now"></div></div><img alt=""><div class="vsp-hint">no preview yet</div>`
+            + `<button class="vsp-btn small" data-livestop="1" title="Stops it, as Swarm's own Stop does. What is waiting does not start then.">Stop</button>`;
+        let img = el.querySelector('img');
+        img.onload = () => {
+            // never bigger than Swarm shows it: 8 times the preview's own size, or what fits its centre
+            let room = document.getElementById('current_image'), width = img.naturalWidth * 8;
+            if (room?.clientWidth && room.offsetHeight) {
+                width = Math.min(width, room.clientWidth, room.offsetHeight * img.naturalWidth / img.naturalHeight);
+            }
+            img.style.maxWidth = `min(100%, ${Math.round(width)}px)`;
+        };
+        return el;
+    },
+
+    /** Puts the preview into its place in the freshly drawn panel: always the same element, so it goes on moving. */
+    showLive() {
+        let run = this.proj.run, spot = this.root?.querySelector('[data-livespot]');
+        if (spot && run && this.live?.kept == `${this.proj.film}/${run.key}/${run.version}` && !spot.contains(this.live.el)) {
+            spot.appendChild(this.live.el);
+        }
+    },
+
+    liveStop(button) {
+        button.disabled = true;
+        button.textContent = 'stopping…';
+        mainGenHandler.doInterrupt();
     },
 
     /** What a finished video is, and what of it does not fit the film. */
@@ -431,7 +504,12 @@ Object.assign(VSPanelUI.prototype, {
     queue(entries) {
         this.proj.line = [...(this.proj.line || []), ...entries];
         this.saveProj();
-        this.close();
+        if (entries.every(e => e.film)) {
+            this.close(); // the film has no preview here: it comes up in Swarm
+        }
+        else {
+            this.render(true);
+        }
         this.startNext();
     },
 
@@ -1008,4 +1086,7 @@ Object.assign(VSPanelUI.prototype, {
     }
 });
 
-sessionReadyCallbacks.push(() => vsPanel.hookPreviewDelete());
+sessionReadyCallbacks.push(() => {
+    vsPanel.hookPreviewDelete();
+    vsPanel.hookLive();
+});

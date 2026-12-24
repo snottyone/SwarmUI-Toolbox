@@ -2877,6 +2877,7 @@ class VSPanelUI {
             this.root.querySelector('.vsp-right').appendChild(this.big.el); // the same element: zoom and position stay
             this.big.mark?.();
         }
+        this.showLive();
         this.wire();
         this.markFields(doc);
         this.root.querySelectorAll('.vsp-col').forEach((c, i) => c.scrollTop = scroll[i] || 0); // after wire(): the boxes have their heights now
@@ -3078,7 +3079,7 @@ class VSPanelUI {
             }
             return !!x;
         };
-        if (hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('delversion', name => this.deleteChip(name)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil())) {
+        if (hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('delversion', name => this.deleteChip(name)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil()) || hit('livestop', () => this.liveStop(t.closest('[data-livestop]')))) {
             return;
         }
         if (t.matches('.vsp-pic img, .vsp-ref img')) {
