@@ -1316,12 +1316,12 @@ Object.assign(VSPanelUI.prototype, {
                 let idle = 0;
                 while (!url && this.big === big) {
                     await new Promise(r => setTimeout(r, 2000));
-                    url = await get();
+                    // the file is only asked for once Swarm has nothing running: every miss is an error line in Swarm's log
                     let s = (await this.request('GetCurrentStatus', {})).status;
                     idle = s.waiting_gens + s.loading_models + s.waiting_backends + s.live_gens > 0 ? 0 : idle + 1;
-                    if (!url && idle >= 4) {
+                    if (idle >= 2) {
                         url = await get();
-                        if (!url) {
+                        if (!url && idle >= 4) {
                             throw new Error('Swarm has finished and the film is not there. Swarm\'s own message says why; if there was none, ComfyUI does not have this Toolbox version\'s nodes yet (restart Swarm).');
                         }
                     }
