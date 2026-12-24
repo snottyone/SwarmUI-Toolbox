@@ -241,6 +241,34 @@ class VSPanelUI {
         return changed;
     }
 
+    /** VideoStages' own copy, which it puts back after a page reload, has no uploaded files in it: the reference is still there, but empty, even
+     * without the file's name (its serializeStateForDurableStorage). Takes the paths of such files from 'good', the same version of the project;
+     * fillFiles then reads them. Returns how many. Owner 2026-12-24, reference empty after a refresh: "yeah, fail". */
+    putFilePaths(doc, good) {
+        let count = 0;
+        doc.clips.forEach((clip, i) => {
+            let from = good.clips[i];
+            for (let [list, media] of [['references', 'uploadedMedia'], ['keyframes', 'uploadedImage']]) {
+                let now = clip[list] || [], old = from[list] || [];
+                now.forEach((x, xi) => {
+                    let o = old.find(y => x.id && y.id == x.id) || (now.length == old.length ? old[xi] : null);
+                    if (!x[media] && x.source == 'Upload' && o?.vspPicture) {
+                        x[media] = { ...o[media] };
+                        x.vspPicture = o.vspPicture;
+                        count++;
+                    }
+                });
+            }
+            for (let key of ['initVideo', 'uploadedAudio']) {
+                if (!clip[key] && from[key]?.vspPath) {
+                    clip[key] = { ...from[key] };
+                    count++;
+                }
+            }
+        });
+        return count;
+    }
+
     /** The prompt on the page with the clip texts of 'prompt'; the text before the first clip stays as it is. */
     putClipTexts(prompt) {
         let parts = this.splitPrompt(this.promptInput().value);
@@ -339,11 +367,18 @@ class VSPanelUI {
         }
         let was = this.readDoc(), wasPrompt = this.promptInput().value;
         if (this.versionOf(was, wasPrompt) == this.versionOf(copy.videostages, copy.prompt)) {
-            if (this.putSettings(was, copy.videostages).length) {
+            let settings = this.putSettings(was, copy.videostages).length, files = this.putFilePaths(was, copy.videostages), problems = [];
+            if (files) {
+                await this.fillFiles(was, problems);
+            }
+            if (settings || files) {
                 this.writeDoc(was);
                 if (this.isOpen()) {
                     this.render();
                 }
+            }
+            if (problems.length) {
+                this.fail('MoviePanel, putting the files back after the reload:\n' + problems.join('\n'));
             }
             return;
         }
@@ -2596,7 +2631,7 @@ class VSPanelUI {
             let img = r.kind != 'image' ? `<div class="vsp-thumb" style="width:120px;height:68px"></div>`
                 : data.startsWith('data:') ? `<img src="${data}">`
                 : path ? `<img data-pic="${this.esc(path)}" alt="">`
-                : `<div class="vsp-thumb vsp-hint" style="width:120px;height:68px;padding:4px">not a project picture - shown in VideoStages' tab</div>`;
+                : `<div class="vsp-thumb vsp-hint" style="width:120px;height:68px;padding:4px">${r.uploadedMedia?.fileName ? 'not a project picture - shown in VideoStages\' tab' : 'no picture'}</div>`;
             return `<div class="vsp-ref">${img}<div><b>&lt;${r.kind == 'image' ? 'Picture' : r.kind == 'video' ? 'Video' : 'Audio'} ${ri + 1}&gt;</b> · ${this.esc(r.source)}`
                 + `<div class="vsp-soft">${this.esc(r.uploadedMedia?.fileName || '')}</div></div><span class="vsp-x" data-delref="${ri}" title="Remove">✕</span></div>`;
         }).join('') || '<div class="vsp-hint">none</div>';
