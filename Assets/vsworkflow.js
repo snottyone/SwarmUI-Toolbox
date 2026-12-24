@@ -281,7 +281,7 @@ class VSWorkflow {
             nodes['9'] = { class_type: 'ToolboxH3Keep', inputs: { latent: before, vae, audio_vae: audioVae, folder: o.folder, crf: 19 } };
             return nodes;
         }
-        nodes['9'] = { class_type: 'ToolboxH3Film', inputs: { clips: list, vae, audio_vae: audioVae, crf: 19 } };
+        nodes['9'] = { class_type: 'ToolboxH3Film', inputs: { clips: list, vae, audio_vae: audioVae, crf: 19, sound: o.sound !== false } };
         return nodes;
     }
 
@@ -303,7 +303,7 @@ class VSWorkflow {
             let latent = add('ToolboxH3Load', { folder: o.folders[k] });
             list = add('ToolboxH3Clip', { latent, join: c.join, overlap: c.fade || c.lock, ...(list ? { before: list } : {}) });
         });
-        nodes['9'] = { class_type: 'ToolboxH3Film', inputs: { clips: list, vae, audio_vae: audioVae, crf: 19 } };
+        nodes['9'] = { class_type: 'ToolboxH3Film', inputs: { clips: list, vae, audio_vae: audioVae, crf: 19, sound: o.sound !== false } };
         return nodes;
     }
 

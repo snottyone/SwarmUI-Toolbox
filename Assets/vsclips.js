@@ -834,7 +834,7 @@ Object.assign(VSPanelUI.prototype, {
             return false;
         }
         let { width, height } = kept[0].info, shift = kept.find(v => !v.info.video)?.info.shift;
-        this.toSwarm(VSWorkflow.keptFilm({ clips, folders: kept.map(v => v.folder), files }), clips, { width, height, shift, files, keep: true });
+        this.toSwarm(VSWorkflow.keptFilm({ clips, folders: kept.map(v => v.folder), files, sound: !this.proj.noSound }), clips, { width, height, shift, files, keep: true });
         return true;
     },
 
@@ -1216,6 +1216,7 @@ Object.assign(VSPanelUI.prototype, {
                 return;
             }
             big.urls = urls;
+            video.muted = !!this.proj.noSound;
             video.src = urls[0];
             let play = () => video.play().catch(() => {}); // the browser wants a click first: the controls are there
             if (!before) {
@@ -1237,6 +1238,7 @@ Object.assign(VSPanelUI.prototype, {
             let end = ((before.info.made.first || 0) + before.info.made.length - Math.ceil(from.lock / 2)) / VSWorkflow.FPS, begin = Math.floor(from.lock / 2) / VSWorkflow.FPS;
             let lead = document.createElement('video');
             lead.className = 'lead';
+            lead.muted = !!this.proj.noSound;
             lead.src = urls[1];
             lead.currentTime = Math.max(0, end - 2);
             video.currentTime = begin;
@@ -1319,6 +1321,7 @@ Object.assign(VSPanelUI.prototype, {
             return;
         }
         el.querySelector('.vsp-wait').remove();
+        videos.forEach(v => v.muted = !!this.proj.noSound);
         let now = 0, front = 0, playing = false, held = new Map();
         // a video shows part k from second t of that part; the other one waits at the start of the part after it
         let put = (video, k, t) => {

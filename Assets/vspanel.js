@@ -1346,6 +1346,7 @@ class VSPanelUI {
             note: this.proj.note || '',
             start_picture: this.startsWithPicture(),
             per_clip: !!this.proj.perClip,
+            no_sound: !!this.proj.noSound,
             media: this.proj.media,
             pictures: pics,
             project_fields: this.proj.project_fields,
@@ -1614,7 +1615,7 @@ class VSPanelUI {
             let shown = clips.find(c => !c.video) || clips[0]; // a finished video may not say what it was made with
             let doc = this.readDoc();
             clips.filter(c => !c.video).forEach(c => this.setStart(c, this.startsWithPicture(c.index, doc) && !this.isContinued(c.index, doc), this.cropOf(c.index, doc)));
-            let workflow = VSWorkflow.film({ clips, files, pictures: await this.picturesToComfy(clips), width: size.width, height: size.height, shift, negative });
+            let workflow = VSWorkflow.film({ clips, files, pictures: await this.picturesToComfy(clips), width: size.width, height: size.height, shift, negative, sound: !this.proj.noSound });
             clips.filter(c => !c.video).forEach(c => this.seedUsed(doc.clips[c.index].id, c.seed));
             this.saveProj();
             this.close();
@@ -2074,7 +2075,7 @@ class VSPanelUI {
             }
             return c;
         });
-        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, perClip: file.per_clip === true, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, seeds: {}, enabled: {}, approved: {}, run: null, line: [], dirty: false };
+        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, perClip: file.per_clip === true, noSound: file.no_sound === true, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, seeds: {}, enabled: {}, approved: {}, run: null, line: [], dirty: false };
         try {
             if (file.videostages) {
                 let vs = file.videostages;
@@ -3342,7 +3343,7 @@ class VSPanelUI {
             + (toggle ? `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>` : '')
             + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button><button class="vsp-btn" data-act="workflow" title="Saves the project as a ComfyUI workflow with locked joins (node pack ComfyUI-H3-TimelineLongVideos) into the Comfy tab's Workflows bar">Save as Comfy workflow</button>`
             + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
-            + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makeenabled" title="Makes one new version of every clip that is switched to Enabled in the list on the left, in the film's order; a clip that continues goes on from the new version of the clip before">Make enabled clips</button><button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><button class="vsp-btn big" data-act="playfilm" title="Plays the ticked versions one after the other, changing over where the film will. Nothing is made.">▶ Play film</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button><button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">${this.hasVs() ? 'Generate without VS' : 'Generate'}</button>${this.hasVs() ? '<button class="vsp-btn em big" data-act="generate">Generate</button>' : ''}<button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
+            + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makeenabled" title="Makes one new version of every clip that is switched to Enabled in the list on the left, in the film's order; a clip that continues goes on from the new version of the clip before">Make enabled clips</button><button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><label class="vsp-toggle" title="On: the film is saved without a sound track, and the panel's players are silent. The clips keep their sound, so turning it off again needs no new clips."><input type="checkbox" data-nosound="1"${this.proj.noSound ? ' checked' : ''}> No sound</label><button class="vsp-btn big" data-act="playfilm" title="Plays the ticked versions one after the other, changing over where the film will. Nothing is made.">▶ Play film</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button><button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">${this.hasVs() ? 'Generate without VS' : 'Generate'}</button>${this.hasVs() ? '<button class="vsp-btn em big" data-act="generate">Generate</button>' : ''}<button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
             + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button>${doc.clips.length ? `<button class="vsp-btn" data-act="addcontinue" title="A new clip that goes on from Clip ${doc.clips.length - 1}, with everything of it: prompt, length, settings, LoRAs and picture. The join is set to continue.">+ Continue</button>` : ''}</div>`
             + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
@@ -3744,6 +3745,12 @@ class VSPanelUI {
 
     onChange(e) {
         let t = e.target;
+        if (t.dataset.nosound) {
+            this.proj.noSound = t.checked; // kept in the project's file
+            this.big?.el.querySelectorAll('video').forEach(v => v.muted = t.checked);
+            this.markDirty();
+            return;
+        }
         if (t.dataset.same) {
             this.proj.perClip = !t.checked; // kept in the project's file: a project with different models per clip opens with it off
             this.markDirty();

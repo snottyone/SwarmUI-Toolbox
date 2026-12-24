@@ -42,10 +42,10 @@ def film_sound(clips, places, total, audio_vae):
     return sound / max(1.0, float(sound.std()) * 5)
 
 
-def make_video(clips, vae, audio_vae, crf, seen=None):
-    """The mp4 of these clips as bytes. seen(i, images) gets every clip's frames."""
+def make_video(clips, vae, audio_vae, crf, seen=None, with_sound=True):
+    """The mp4 of these clips as bytes. seen(i, images) gets every clip's frames. with_sound off = no sound track in the file."""
     places, total = timeline.plan(clips)
-    sound = film_sound(clips, places, total, audio_vae)
+    sound = film_sound(clips, places, total, audio_vae) if with_sound else None
 
     def load(i):
         if "file" in clips[i]:
@@ -255,6 +255,8 @@ class ToolboxH3Film:
             "vae": ("VAE",),
             "audio_vae": ("VAE",),
             "crf": ("INT", {"default": 19, "min": 0, "max": 40, "tooltip": "Quality of the mp4: lower is better and bigger. SwarmUI uses 19."}),
+        }, "optional": {
+            "sound": ("BOOLEAN", {"default": True, "tooltip": "Off: the film is saved without a sound track."}),
         }}
 
     CATEGORY = "Toolbox/H3"
@@ -263,8 +265,8 @@ class ToolboxH3Film:
     OUTPUT_NODE = True
     DESCRIPTION = "Joins the clips and hands the film to SwarmUI, which saves it like every other video."
 
-    def film(self, clips, vae, audio_vae, crf):
-        send_video(make_video(clips, vae, audio_vae, crf))
+    def film(self, clips, vae, audio_vae, crf, sound=True):
+        send_video(make_video(clips, vae, audio_vae, crf, with_sound=sound))
         return {}
 
     @classmethod
