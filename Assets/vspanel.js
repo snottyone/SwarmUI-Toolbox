@@ -1075,6 +1075,7 @@ class VSPanelUI {
             version: 2,
             note: this.proj.note || '',
             start_picture: this.startsWithPicture(),
+            per_clip: !!this.proj.perClip,
             media: this.proj.media,
             pictures: pics,
             project_fields: this.proj.project_fields,
@@ -1797,7 +1798,7 @@ class VSPanelUI {
             }
             return c;
         });
-        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, seeds: {}, run: null, line: [], dirty: false };
+        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, perClip: file.per_clip === true, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, seeds: {}, run: null, line: [], dirty: false };
         try {
             if (file.videostages) {
                 let vs = file.videostages;
@@ -3448,8 +3449,8 @@ class VSPanelUI {
     onChange(e) {
         let t = e.target;
         if (t.dataset.same) {
-            this.proj.perClip = !t.checked; // for the open project, not in its file: a project always opens with it on
-            this.saveProj();
+            this.proj.perClip = !t.checked; // kept in the project's file: a project with different models per clip opens with it off
+            this.markDirty();
             return;
         }
         if (t.dataset.seed) {
