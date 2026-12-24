@@ -25,6 +25,7 @@ class VSPanelUI {
         this.DEFAULT_MODEL ='MiniMax/MiniMax_H3_pruned_fp8_scaled_-_fl2va_pruned_fp8_scaled.safetensors';
         this.MARKER = /\{(@?)([A-Za-z_][A-Za-z0-9_]*)(?:=([^}]*))?\}/g;
         this.EMPTY = '\x00';
+        this.HELD = 'vst-browser-media:';
         this.templates = {};
         this.choices = {};
         this.loras = null;
@@ -1161,7 +1162,8 @@ class VSPanelUI {
             let { clips, files, negative, size, seed, shift } = parts;
             let workflow = VSWorkflow.film({ clips, files, pictures: await this.picturesToComfy(clips), width: size.width, height: size.height, shift, negative });
             this.close();
-            mainGenHandler.doGenerate({}, {}, input => {
+            // null = left out: VideoStages checks its data at every start and stops it over a picture it lost ("Reselect browser-local ...")
+            mainGenHandler.doGenerate({ videostages: null }, {}, input => {
                 let model = input.model;
                 for (let key of Object.keys(input)) {
                     delete input[key];
@@ -1348,6 +1350,55 @@ class VSPanelUI {
                     }
                 }
             }
+        }
+    }
+
+    /** All media in VideoStages' data that it holds only in the open page: [{data: 'vst-browser-media:...', fileName}]. */
+    heldMedia(value, found = []) {
+        if (value && typeof value == 'object') {
+            if (`${value.data ?? ''}`.startsWith(this.HELD)) {
+                found.push(value);
+            }
+            Object.values(value).forEach(v => this.heldMedia(v, found));
+        }
+        return found;
+    }
+
+    /** After a reload VideoStages knows only the names of its uploaded pictures and stops every start with "Reselect browser-local
+     * VideoStages media" (owner 2026-12-24: "THIS is inevitable, or fixable?"). The project's pictures (references, keyframes) are read
+     * from their files again. before = the media the data had when the page came up, all of it lost. */
+    async bringPicturesBack(before) {
+        let key = m => `${m.data} ${m.fileName}`;
+        let lost = new Set(before.map(key));
+        let pictures = {}, problems = [];
+        let clipPictures = doc => doc.clips.flatMap(c => [...(c.references || []).filter(r => r.kind == 'image').map(r => r.uploadedMedia), ...(c.keyframes || []).map(k => k.uploadedImage)])
+            .filter(m => m && lost.has(key(m)));
+        for (let name of new Set(clipPictures(this.readDoc()).map(m => m.fileName))) {
+            let path = this.proj.pictures.find(p => this.baseName(p) == name);
+            if (path) {
+                try {
+                    pictures[name] = await this.image(path);
+                }
+                catch (e) {
+                    problems.push(`${path}: ${e.message}`);
+                }
+            }
+        }
+        if (Object.keys(pictures).length) {
+            let doc = this.readDoc();
+            let back = new Set(clipPictures(doc).filter(m => pictures[m.fileName]));
+            this.heldMedia(doc).filter(m => lost.has(key(m))).forEach((m, i) => {
+                // The others stay lost, under a name of their own: VideoStages numbers its media from 1 again after a reload, so an old number
+                // would now show one of the new pictures.
+                m.data = back.has(m) ? pictures[m.fileName] : `${this.HELD}lost-${i}`;
+            });
+            this.writeDoc(doc);
+            if (this.isOpen()) {
+                this.render();
+            }
+        }
+        if (problems.length) {
+            this.fail('VS panel: after the reload these project pictures could not be loaded again:\n' + problems.join('\n'));
         }
     }
 
@@ -3085,6 +3136,24 @@ class VSPanelUI {
             promptBox.addEventListener('change', outside);
         };
         watch();
+        let lookForLost = () => {
+            if (!this.dataInput()?.value.trim() || !document.querySelector('a[href="#VideoStages-Timeline-Tab"]')) {
+                setTimeout(lookForLost, 500);
+                return;
+            }
+            let failed = e => this.fail(`VS panel: the pictures could not be put back into VideoStages after the reload: ${e.message}`);
+            try {
+                let before = this.heldMedia(this.readDoc());
+                if (before.length) {
+                    // for 2 s after a reload VideoStages puts its own saved data back over every change
+                    setTimeout(() => this.bringPicturesBack(before).catch(failed), 3000);
+                }
+            }
+            catch (e) {
+                failed(e);
+            }
+        };
+        lookForLost();
         setInterval(() => this.keepTick(), 1000);
         let addButton = () => {
             let link = document.querySelector('a[href="#VideoStages-Timeline-Tab"]');
