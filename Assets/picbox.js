@@ -636,7 +636,7 @@ class PicBoxUI {
             let reference = document.createElement('button');
             reference.className = 'basic-button picbox-init';
             reference.textContent = 'Use as reference';
-            reference.title = 'Puts the picture in VideoStages as the uploaded picture reference of every clip';
+            reference.title = 'Opens the MoviePanel and adds the picture to its project pictures; no clip changes. Only in an empty project it starts Clip 0 with it.';
             reference.addEventListener('click', () => this.useAsReference(item));
             span.appendChild(reference);
             let copy = document.createElement('button');
@@ -814,7 +814,8 @@ class PicBoxUI {
         });
     }
 
-    /** Puts the picture in VideoStages as an uploaded image reference in EVERY clip, first in the list.
+    /** Hands the picture to the MoviePanel. Below that, only for a page without the panel: puts it in VideoStages as an uploaded image
+     * reference in EVERY clip, first in the list.
      * Uploaded image references already in a clip are replaced (VideoStages keeps uploads only in page memory, so after a
      * page reload they are lost - this puts the picture back in one click). Other references stay as they are.
      * Writes VideoStages' own data field (input_videostages), which the extension re-reads every 200 ms. */
