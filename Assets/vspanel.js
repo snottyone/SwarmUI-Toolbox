@@ -993,6 +993,7 @@ class VSPanelUI {
         return {
             version: 2,
             note: this.proj.note || '',
+            start_picture: this.startsWithPicture(),
             media: this.proj.media,
             pictures: pics,
             project_fields: this.proj.project_fields,
@@ -1195,7 +1196,7 @@ class VSPanelUI {
         }
         let files = null;
         if (!problems.length) {
-            let resolved = VSWorkflow.resolve(clips, await this.comfyLists(own));
+            let resolved = VSWorkflow.resolve(clips, await this.comfyLists(own), own);
             files = resolved.files;
             problems.push(...resolved.problems);
         }
@@ -1227,6 +1228,7 @@ class VSPanelUI {
                 return;
             }
             let { clips, files, negative, size, seed, shift } = parts;
+            clips[0].start = this.startsWithPicture() && clips[0].pictures.length > 0;
             let workflow = VSWorkflow.film({ clips, files, pictures: await this.picturesToComfy(clips), width: size.width, height: size.height, shift, negative });
             this.close();
             // null = left out: VideoStages checks its data at every start and stops it over a picture it lost ("Reselect browser-local ...")
@@ -1239,7 +1241,7 @@ class VSPanelUI {
                 Object.assign(input, {
                     images: 1, comfyworkflowraw: JSON.stringify(workflow), noloadmodels: true, seed, width: size.width, height: size.height,
                     prompt: clips.map(c => c.text).join('\n\n'), model: clips[0].model.replace(/\\/g, '/').replace(/\.safetensors$/i, ''),
-                    extra_metadata: { film_clips: VSWorkflow.filmInfo(clips, shift) }
+                    extra_metadata: { film_clips: VSWorkflow.filmInfo(clips, shift, files) }
                 });
             });
         }
@@ -1564,7 +1566,7 @@ class VSPanelUI {
             }
             return c;
         });
-        let proj = { name, note: file.note || '', pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, dirty: false };
+        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, dirty: false };
         try {
             if (file.videostages) {
                 let vs = file.videostages;
@@ -1915,9 +1917,16 @@ class VSPanelUI {
             + `<div class="vsp-f"><label>Text encoder</label><select data-clip-key="h3TextEncoder">${this.opts([{ v: 'default', l: 'Default' }, { v: '8b', l: '8B' }, { v: '4b', l: '4B' }], clip.h3TextEncoder)}</select></div>`
             // as VideoStages: the first clip cannot be skipped (shown only to take a skip off again)
             + (i > 0 || clip.skipped ? `<div class="vsp-f chk" title="The video ends before this clip: this clip and all after it are left out, their settings stay"><input type="checkbox" id="vsp_skip" data-clip-key="skipped"${clip.skipped ? ' checked' : ''}><label for="vsp_skip">Skip from here on</label></div>` : '')
+            + (i == 0 ? `<div class="vsp-f chk" title="Generate without VS: the film's first frame is this clip's first picture, cut to the film's shape. Off: the picture is only a reference, H3 paints its own version."><input type="checkbox" id="vsp_startpic" data-startpic="1"${this.startsWithPicture() ? ' checked' : ''}><label for="vsp_startpic">Start with the picture itself</label></div>` : '')
             + `<div class="vsp-f chk"><input type="checkbox" id="vsp_seedvr" data-clip-key="useSeedVr"${clip.useSeedVr ? ' checked' : ''}><label for="vsp_seedvr">Use SeedVR</label></div>`
             + `<div class="vsp-f"><label>Step Method</label><select data-clip-key="customSteps">${this.opts([{ v: 'normal', l: 'Normal' }, { v: 'custom', l: 'Custom' }], clip.customSteps ? 'custom' : 'normal')}</select></div></div>`;
         return this.fold('clipset', 'Clip settings', `${clip.duration} s · ${clip.refFraming} · ${clip.customSteps ? 'custom' : 'normal'} steps`, inner);
+    }
+
+    /** "Start with the picture itself" (on unless switched off in this project). Owner 2026-12-24: "we are nowhere NEAR the quality of august" -
+     * the August films had the picture as their first frame, the panel's only as a reference that H3 paints anew. */
+    startsWithPicture() {
+        return this.proj.startPicture !== false;
     }
 
     /** VideoStages' rule (stagePanel.ts): a refine stage regenerates the frames of the stage before it - every stage from S1 on
@@ -3005,6 +3014,11 @@ class VSPanelUI {
         if (t.dataset.same) {
             this.proj.perClip = !t.checked; // for the open project, not in its file: a project always opens with it on
             this.saveProj();
+            return;
+        }
+        if (t.dataset.startpic) {
+            this.proj.startPicture = t.checked;
+            this.markDirty();
             return;
         }
         if (t.dataset.enable) {

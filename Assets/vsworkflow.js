@@ -114,7 +114,7 @@ class VSWorkflow {
     }
 
     /** Puts ComfyUI's own names in place and checks every choice against its lists. lists = {unet, lora, vae, clip, attention, sampler, scheduler}. */
-    static resolve(clips, lists) {
+    static resolve(clips, lists, own = false) {
         let problems = [];
         let need = (list, name, what) => {
             let found = VSWorkflow.match(list, name);
@@ -123,9 +123,11 @@ class VSWorkflow {
             }
             return found;
         };
+        // The full VAE, as the August films had it; the small int8 one where a PC has only that. The export for the node pack keeps the small one.
+        let full = own ? VSWorkflow.match(lists.vae, 'MiniMaxH3/minimax_h3_video_vae_fp16.safetensors') : null;
         let files = {
             clip: need(lists.clip, 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', 'the text encoder'),
-            vae: need(lists.vae, 'MiniMaxH3/minimax_h3_video_vae_int8_convrot.safetensors', 'the video VAE'),
+            vae: full ?? need(lists.vae, 'MiniMaxH3/minimax_h3_video_vae_int8_convrot.safetensors', 'the video VAE'),
             audioVae: need(lists.vae, 'MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors', 'the audio VAE')
         };
         for (let c of clips) {
@@ -172,12 +174,13 @@ class VSWorkflow {
     }
 
     /** What the film was made with, a line per clip, for the info Swarm saves with it. */
-    static filmInfo(clips, shift) {
+    static filmInfo(clips, shift, files = null) {
         let name = f => f.replace(/\\/g, '/').split('/').pop().replace(/\.safetensors$/i, '');
         return clips.map((c, k) => [
             `Clip ${c.index}${k ? `: ${c.join}${c.fade || c.lock ? ` ${c.fade || c.lock} frames` : ''}` : ''}`,
             `${VSWorkflow.clipFrames(clips, k)} frames`, `${c.steps} steps`, `CFG ${c.cfg}`, `${c.sampler} + ${c.scheduler}`, `shift ${shift}`, `seed ${c.seed}`,
-            name(c.model), c.loras.map(l => `LoRA ${name(l.name)} ${l.weight}`).join(', ') || 'no LoRA', ...(c.attention ? [`attention ${c.attention}`] : []), ...(c.sparse ? [`sparse attention ${c.sparse}`] : [])
+            name(c.model), c.loras.map(l => `LoRA ${name(l.name)} ${l.weight}`).join(', ') || 'no LoRA', ...(c.attention ? [`attention ${c.attention}`] : []), ...(c.sparse ? [`sparse attention ${c.sparse}`] : []),
+            ...(c.start ? ['starts with the picture itself'] : []), ...(files && !k ? [`VAE ${name(files.vae)}`] : [])
         ].join(', '));
     }
 
@@ -208,9 +211,21 @@ class VSWorkflow {
                 model = once('BlockSparseAttention', { model, ...VSWorkflow.SPARSE[c.sparse] });
             }
             let inputs = { clip, vae, audio_vae: audioVae, prompt: c.text, width: o.width, height: o.height, length: VSWorkflow.clipFrames(o.clips, k), ref_image_size: 'match' };
-            c.pictures.forEach((p, r) => inputs[`ref_images.ref_image_${r}`] = once('LoadImage', { image: o.pictures[p] }));
-            let positive = add('MiniMaxH3ReferenceToVideo', inputs);
+            // cut to the film's shape first: H3's nodes would stretch it
+            let first = c.start ? once('ImageScale', { image: once('LoadImage', { image: o.pictures[c.pictures[0]] }), upscale_method: 'lanczos', width: o.width, height: o.height, crop: 'center' }) : null;
+            let positive;
+            if (first && c.pictures.length == 1) {
+                // H3's own image-to-video form: the picture is the first frame, and <Picture 1> in the text means it
+                positive = add('MiniMaxH3ImageToVideo', { clip, vae, prompt: c.text, width: o.width, height: o.height, length: inputs.length, first_frame: first });
+            }
+            else {
+                c.pictures.forEach((p, r) => inputs[`ref_images.ref_image_${r}`] = once('LoadImage', { image: o.pictures[p] }));
+                positive = add('MiniMaxH3ReferenceToVideo', inputs);
+            }
             let latent = [positive[0], 1];
+            if (first && c.pictures.length > 1) {
+                positive = add('SwarmMiniMaxH3AddKeyframes', { vae, latent, conditioning: positive, first_frame: first });
+            }
             if (k && c.lock) {
                 latent = add('ToolboxH3Continue', { latent, previous: before, frames: c.lock });
             }
