@@ -1169,7 +1169,8 @@ class VSPanelUI {
                 // model, seed, size and text are only for the file's name and its info; ComfyUI gets everything from the workflow
                 Object.assign(input, {
                     images: 1, comfyworkflowraw: JSON.stringify(workflow), noloadmodels: true, seed, width: size.width, height: size.height,
-                    prompt: clips.map(c => c.text).join('\n\n'), ...(model ? { model } : {})
+                    prompt: clips.map(c => c.text).join('\n\n'), ...(model ? { model } : {}),
+                    extra_metadata: { film_clips: VSWorkflow.filmInfo(clips, shift) }
                 });
             });
         }

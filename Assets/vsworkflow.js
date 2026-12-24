@@ -163,6 +163,16 @@ class VSWorkflow {
         return problems;
     }
 
+    /** What the film was made with, a line per clip, for the info Swarm saves with it. */
+    static filmInfo(clips, shift) {
+        let name = f => f.replace(/\\/g, '/').split('/').pop().replace(/\.safetensors$/i, '');
+        return clips.map((c, k) => [
+            `Clip ${c.index}${k ? `: ${c.join}${c.fade || c.lock ? ` ${c.fade || c.lock} frames` : ''}` : ''}`,
+            `${VSWorkflow.clipFrames(clips, k)} frames`, `${c.steps} steps`, `CFG ${c.cfg}`, `${c.sampler} + ${c.scheduler}`, `shift ${shift}`, `seed ${c.seed}`,
+            name(c.model), c.loras.map(l => `LoRA ${name(l.name)} ${l.weight}`).join(', ') || 'no LoRA', ...(c.attention ? [`attention ${c.attention}`] : [])
+        ].join(', '));
+    }
+
     /** The film as ComfyUI runs it (its API form), with ComfyUI's and Swarm's own nodes and the Toolbox's three (ComfyNodes/toolbox_h3):
      * every clip, each 'continue' locked to the end of the one before, then the film. Swarm runs it itself, so progress, moving preview,
      * Interrupt, saving and the Star are Swarm's. o = as for build(). */

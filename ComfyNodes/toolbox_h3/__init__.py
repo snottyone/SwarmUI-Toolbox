@@ -31,13 +31,13 @@ class ToolboxH3Continue:
         return {"required": {
             "latent": ("LATENT", {"tooltip": "The empty latent of the new clip, long enough for the frames taken over plus the new ones."}),
             "previous": ("LATENT", {"tooltip": "The finished clip before it."}),
-            "frames": ("INT", {"default": 39, "min": 39, "max": 243, "step": 51, "tooltip": "How many of its last frames are taken over and locked."}),
+            "frames": ("INT", {"default": 39, "min": 39, "max": 243, "step": 51, "tooltip": "How many of its last frames are taken over and locked. Of their sound, the last 0.4 s are made new."}),
         }}
 
     CATEGORY = "Toolbox/H3"
     RETURN_TYPES = ("LATENT",)
     FUNCTION = "lock"
-    DESCRIPTION = "The new clip begins with the end of the clip before, picture and sound, and H3 cannot change that part."
+    DESCRIPTION = "The new clip begins with the end of the clip before, picture and sound, and H3 cannot change that part (but for the last 0.4 s of the sound)."
 
     def lock(self, latent, previous, frames):
         video, audio = (part.clone() for part in streams(latent))
@@ -49,8 +49,6 @@ class ToolboxH3Continue:
             raise ValueError(f"Toolbox H3: the new clip has nothing new after the {frames} frames it takes over")
         v_from, v_steps, a_from, a_steps = timeline.locked_steps(timeline.frames_of(old_video.shape[2]), frames)
         old_sound = old_audio[..., a_from:a_from + a_steps]
-        # the sound's length is rounded, so its last step may be missing: then one step less is locked
-        a_steps = old_sound.shape[-1]
         video[:, :, :v_steps] = old_video[:, :, v_from:].to(video)
         audio[..., :a_steps] = old_sound.to(audio)
         video_mask, audio_mask = torch.ones_like(video[:, :1]), torch.ones_like(audio[:, :1])
