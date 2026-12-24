@@ -2,6 +2,7 @@
 started = its run has begun, clip.safetensors = picture and sound as H3 made them, clip.mp4 and still.jpg = to look at."""
 
 import os
+import re
 import shutil
 
 import av
@@ -54,6 +55,17 @@ def save_still(folder, still):
     small = av.VideoFrame.from_ndarray(still, format="rgb24").to_image()
     small.thumbnail((480, 480))
     small.convert("RGB").save(os.path.join(folder, "still.jpg"), quality=88)
+
+
+def save_preview(folder, name, data):
+    """The joined film for the panel's Play film: film_<key>.mp4 in a clip folder. The ones from other ticks and joins go."""
+    folder = place(folder)
+    if not re.fullmatch(r"film_[a-z0-9]+\.mp4", name):
+        raise ValueError(f"Toolbox H3: '{name}' is not a name for the film's preview")
+    for old in os.listdir(folder):
+        if re.fullmatch(r"film_[a-z0-9]+\.mp4(\.tmp)?", old) and old != name:
+            os.remove(os.path.join(folder, old))
+    write(os.path.join(folder, name), data)
 
 
 def copy_video(folder, path, still):

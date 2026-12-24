@@ -257,6 +257,8 @@ class ToolboxH3Film:
             "crf": ("INT", {"default": 19, "min": 0, "max": 40, "tooltip": "Quality of the mp4: lower is better and bigger. SwarmUI uses 19."}),
         }, "optional": {
             "sound": ("BOOLEAN", {"default": True, "tooltip": "Off: the film is saved without a sound track."}),
+            "preview_folder": ("STRING", {"default": "", "tooltip": "A clip folder of the MoviePanel: the film is also kept there as preview_name, for the panel's Play film."}),
+            "preview_name": ("STRING", {"default": ""}),
         }}
 
     CATEGORY = "Toolbox/H3"
@@ -265,8 +267,11 @@ class ToolboxH3Film:
     OUTPUT_NODE = True
     DESCRIPTION = "Joins the clips and hands the film to SwarmUI, which saves it like every other video."
 
-    def film(self, clips, vae, audio_vae, crf, sound=True):
-        send_video(make_video(clips, vae, audio_vae, crf, with_sound=sound))
+    def film(self, clips, vae, audio_vae, crf, sound=True, preview_folder="", preview_name=""):
+        data = make_video(clips, vae, audio_vae, crf, with_sound=sound)
+        if preview_folder:
+            store.save_preview(preview_folder, preview_name, data)
+        send_video(data)
         return {}
 
     @classmethod

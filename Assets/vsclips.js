@@ -1183,14 +1183,14 @@ Object.assign(VSPanelUI.prototype, {
         return URL.createObjectURL(await (await fetch(await this.request('VSPanelMedia', { path }).then(d => d.data))).blob());
     },
 
-    /** Plays a version large over the right column. A 'continue' starts 2 s before the join, with the clip it was made from. */
+    /** Plays a version large over the right column: its own file, nothing else (owner 2026-12-25 about the join that was played from two videos:
+     * "the whole preview is worthless if it distorts things"). A join is only to be judged in the film: Play film. */
     async playVersion(i, v) {
         this.closeBig();
         let clipId = this.readDoc().clips[i].id, from = v.info?.from;
-        let before = from && Object.values(this.versions).flat().find(x => x.done && x.info && x.folder.endsWith(`\\${from.key}\\${from.version}`));
         let el = document.createElement('div');
         el.className = 'vsp-big';
-        el.innerHTML = `<div class="bh"><span>Clip ${i} · ${this.shortName(v.version)}${v.info?.video ? ` · ${this.esc(v.info.made.video)}` : ''}${before ? ` · starts 2 s before the join` : ''}</span><button class="vsp-btn small em" data-use="1">Use</button>`
+        el.innerHTML = `<div class="bh"><span>Clip ${i} · ${this.shortName(v.version)}${v.info?.video ? ` · ${this.esc(v.info.made.video)}` : ''}${from ? ` · begins with the ${from.lock} frames it took over; the join itself is in Play film` : ''}</span><button class="vsp-btn small em" data-use="1">Use</button>`
             + `<button class="vsp-btn small" data-x="1" title="Close (Esc)">✕</button></div><div class="bm"><video controls></video></div>`;
         let big = this.big = { el, proj: this.proj, clip: clipId, version: v.version, urls: [] };
         let video = el.querySelector('video'), use = el.querySelector('[data-use]');
@@ -1210,63 +1210,36 @@ Object.assign(VSPanelUI.prototype, {
         });
         this.root.querySelector('.vsp-right').appendChild(el);
         try {
-            let urls = await Promise.all([v, before].filter(x => x).map(x => this.blobUrl(`${x.folder}\\clip.mp4`)));
+            let url = await this.blobUrl(`${v.folder}\\clip.mp4`);
             if (this.big !== big) {
-                urls.forEach(u => URL.revokeObjectURL(u));
+                URL.revokeObjectURL(url);
                 return;
             }
-            big.urls = urls;
+            big.urls = [url];
             video.muted = !!this.proj.noSound;
-            video.src = urls[0];
-            let play = () => video.play().catch(() => {}); // the browser wants a click first: the controls are there
-            if (!before) {
-                if (v.info.video && v.info.made.length < v.info.frames) { // only the part that is used, once
-                    let stop = (v.info.made.first + v.info.made.length) / VSWorkflow.FPS;
-                    video.currentTime = v.info.made.first / VSWorkflow.FPS;
-                    let look = () => {
-                        if (video.currentTime >= stop) {
-                            video.pause();
-                            video.removeEventListener('timeupdate', look);
-                        }
-                    };
-                    video.addEventListener('timeupdate', look);
-                }
-                play();
-                return;
+            video.src = url;
+            if (v.info.video && v.info.made.length < v.info.frames) { // only the part that is used, once
+                let stop = (v.info.made.first + v.info.made.length) / VSWorkflow.FPS;
+                video.currentTime = v.info.made.first / VSWorkflow.FPS;
+                let look = () => {
+                    if (video.currentTime >= stop) {
+                        video.pause();
+                        video.removeEventListener('timeupdate', look);
+                    }
+                };
+                video.addEventListener('timeupdate', look);
             }
-            // the film changes over in the middle of the frames both clips have
-            let end = ((before.info.made.first || 0) + before.info.made.length - Math.ceil(from.lock / 2)) / VSWorkflow.FPS, begin = Math.floor(from.lock / 2) / VSWorkflow.FPS;
-            let lead = document.createElement('video');
-            lead.className = 'lead';
-            lead.muted = !!this.proj.noSound;
-            lead.src = urls[1];
-            lead.currentTime = Math.max(0, end - 2);
-            video.currentTime = begin;
-            el.querySelector('.bm').appendChild(lead);
-            let over = () => {
-                if (lead.isConnected) {
-                    lead.pause();
-                    lead.remove();
-                    play();
-                }
-            };
-            let look = () => {
-                if (lead.isConnected) {
-                    lead.currentTime >= end || lead.ended ? over() : setTimeout(look, 10); // not requestAnimationFrame: that stands still while the page is not in front
-                }
-            };
-            lead.addEventListener('click', over);
-            lead.addEventListener('error', over);
-            lead.play().then(look, over);
+            video.play().catch(() => {}); // the browser wants a click first: the controls are there
         }
         catch (e) {
             this.fail(`MoviePanel: ${this.shortName(v.version)} of Clip ${i} could not be played: ${e.message}`);
         }
     },
 
-    /** The whole film before it is made (owner 2026-12-24: "what is STILL missing is the preview of the whole movie"): the ticked versions one after
-     * the other, changing over where the film will: a 'continue' in the middle of the frames both clips have, a crossfade in its middle (as a
-     * plain change, the fade itself is only in the made film). Nothing is made or written. */
+    /** The whole film before it is saved (owner 2026-12-24: "what is STILL missing is the preview of the whole movie"). It IS the film: the film
+     * node joins the ticked versions exactly as Make film does and keeps the file beside the first clip instead of handing it to Swarm's output;
+     * one file is played (owner 2026-12-25, about a preview that changed between the clips' own videos: "how the fuck do i gain anything by trying
+     * to judge a defective version"). No clip is made. The same ticks and joins again play the file that is there. */
     async playFilm() {
         this.closeBig();
         let doc = this.readDoc(), list = this.filmClips(doc), notes = [], parts = [];
@@ -1285,132 +1258,91 @@ Object.assign(VSPanelUI.prototype, {
             this.fail('MoviePanel: no clip of this film has a finished version yet, there is nothing to play.');
             return;
         }
-        let fps = VSWorkflow.FPS, half = (i, up) => {
-            let j = i < list.length ? this.joinOf(i, doc) : null, n = j ? j.lock || j.fade : 0;
-            return up ? Math.ceil(n / 2) : Math.floor(n / 2);
-        };
-        parts.forEach((p, k) => {
-            let first = p.v.info.made.first || 0, follows = k > 0 && parts[k - 1].i == p.i - 1, followed = k + 1 < parts.length && parts[k + 1].i == p.i + 1;
-            p.a = (first + (follows ? half(p.i, false) : 0)) / fps;
-            p.b = (first + p.v.info.made.length - (followed ? half(p.i + 1, true) : 0)) / fps;
-            p.at = k ? parts[k - 1].at + parts[k - 1].b - parts[k - 1].a : 0;
-        });
-        let total = parts[parts.length - 1].at + parts[parts.length - 1].b - parts[parts.length - 1].a;
-        let clock = s => `${Math.floor(s / 60)}:${`${Math.floor(s % 60)}`.padStart(2, '0')}`;
-        let el = document.createElement('div');
-        el.className = 'vsp-big';
-        el.innerHTML = `<div class="bh"><span>Film from the ticked versions${notes.length ? ` · ⚠ ${this.esc(notes.join(' · '))}` : ''}</span><button class="vsp-btn small" data-x="1" title="Close (Esc)">✕</button></div>`
-            + `<div class="bm"><video></video><video></video><div class="vsp-wait">reading the clips…</div></div>`
-            + `<div class="vsp-film"><button class="vsp-btn small" data-pp="1">▶</button><div class="track">${parts.map(p => `<div style="flex:${p.b - p.a}" title="Clip ${p.i} · ${this.shortName(p.v.version)}">Clip ${p.i}</div>`).join('')}<i></i></div><span class="time">0:00 / ${clock(total)}</span></div>`;
-        let big = this.big = { el, proj: this.proj, urls: [] };
-        let videos = [...el.querySelectorAll('video')], track = el.querySelector('.track'), mark = track.querySelector('i'), pp = el.querySelector('[data-pp]'), time = el.querySelector('.time');
-        el.addEventListener('mousedown', e => e.preventDefault());
-        el.querySelector('[data-x]').addEventListener('click', () => this.closeBig());
-        this.root.querySelector('.vsp-right').appendChild(el);
-        try {
-            let urls = await Promise.all(parts.map(p => this.blobUrl(`${p.v.folder}\\clip.mp4`)));
-            if (this.big !== big) {
-                urls.forEach(u => URL.revokeObjectURL(u));
-                return;
-            }
-            big.urls = urls;
+        // a clip follows as its join says; after a clip that was left out it can only be cut in
+        let clips = parts.map((p, k) => Object.assign({}, p.v.info.made, { index: p.i }, k && parts[k - 1].i == p.i - 1 ? this.joinOf(p.i, doc) : { join: 'cut', lock: 0, fade: 0 }));
+        let problems = VSWorkflow.joinProblems(clips), files = null;
+        if (!problems.length) {
+            let resolved = VSWorkflow.resolve([], await this.comfyLists(true), true);
+            files = resolved.files;
+            problems.push(...resolved.problems);
         }
-        catch (e) {
-            this.closeBig();
-            this.fail(`MoviePanel: the film could not be played: ${e.message}`);
+        if (problems.length) {
+            this.fail('MoviePanel: the film cannot be played:\n' + problems.join('\n'));
             return;
         }
-        el.querySelector('.vsp-wait').remove();
-        videos.forEach(v => v.muted = !!this.proj.noSound);
-        let now = 0, front = 0, playing = false, held = new Map();
-        // a video shows part k from second t of that part; the other one waits at the start of the part after it
-        let put = (video, k, t) => {
-            if (held.get(video) != k) {
-                held.set(video, k);
-                video.src = big.urls[k];
-            }
-            video.currentTime = parts[k].a + t;
-        };
-        let draw = pos => {
-            mark.style.left = `${Math.min(100, pos / total * 100)}%`;
-            time.textContent = `${clock(pos)} / ${clock(total)}`;
-            pp.textContent = playing ? '❚❚' : '▶';
-            [...track.children].forEach((d, k) => d.classList?.toggle('on', k == now));
-        };
-        let show = (k, t) => {
-            now = k;
-            let video = videos[front], other = videos[1 - front];
-            other.pause();
-            put(video, k, t);
-            video.classList.add('lead');
-            other.classList.remove('lead');
-            if (k + 1 < parts.length) {
-                put(other, k + 1, 0);
-            }
-            if (playing) {
-                video.play().catch(() => stop());
-            }
-            draw(parts[k].at + t);
-        };
-        let stop = () => {
-            playing = false;
-            videos.forEach(v => v.pause());
-            draw(parts[now].at + Math.max(0, videos[front].currentTime - parts[now].a));
-        };
-        let look = () => {
-            if (this.big !== big) {
-                return;
-            }
-            let video = videos[front], p = parts[now];
-            if (playing) {
-                if (video.currentTime >= p.b - 0.5 / fps || video.ended) {
-                    if (now + 1 < parts.length) {
-                        front = 1 - front; // the part after it is already loaded in the other video
-                        show(now + 1, 0);
-                    }
-                    else {
-                        stop();
-                    }
-                }
-                else {
-                    draw(p.at + Math.max(0, video.currentTime - p.a));
-                }
-            }
-            setTimeout(look, 10); // not requestAnimationFrame: that stands still while the page is not in front
-        };
-        let toggle = () => {
-            if (playing) {
-                stop();
-                return;
-            }
-            playing = true;
-            let p = parts[now], ended = now == parts.length - 1 && videos[front].currentTime >= p.b - 0.5 / fps;
-            show(ended ? 0 : now, ended ? 0 : Math.max(0, videos[front].currentTime - p.a));
-        };
-        let seek = e => {
-            let box = track.getBoundingClientRect(), pos = Math.min(Math.max(0, (e.clientX - box.left) / box.width), 1) * total;
-            let k = parts.findIndex((p, n) => n == parts.length - 1 || pos < parts[n + 1].at);
-            show(k, Math.min(pos - parts[k].at, parts[k].b - parts[k].a - 1 / fps));
-        };
-        track.addEventListener('mousedown', e => {
-            let was = playing;
-            stop();
-            seek(e);
-            let up = () => {
-                document.removeEventListener('mousemove', seek);
-                document.removeEventListener('mouseup', up);
-                if (was && this.big === big) {
-                    toggle();
-                }
-            };
-            document.addEventListener('mousemove', seek);
-            document.addEventListener('mouseup', up);
+        let folders = parts.map(p => p.v.folder), sound = !this.proj.noSound, hash = 2166136261;
+        for (let ch of JSON.stringify([folders, clips.map(c => [c.join, c.lock, c.fade, c.first, c.length]), sound])) {
+            hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619) >>> 0;
+        }
+        let name = `film_${hash.toString(36)}.mp4`, path = `${folders[0]}\\${name}`, fps = VSWorkflow.FPS, at = 0, end = 0;
+        // where each clip comes in, in the film's seconds: as the film node places them
+        clips.forEach((c, k) => {
+            let over = k ? c.lock || c.fade || 0 : 0;
+            at = end - over;
+            parts[k].at = (at + (c.join == 'continue' ? Math.floor(over / 2) : 0)) / fps;
+            end = at + c.length;
         });
-        pp.addEventListener('click', toggle);
-        videos.forEach(v => v.addEventListener('click', toggle));
-        show(0, 0);
-        toggle();
-        look();
+        let el = document.createElement('div');
+        el.className = 'vsp-big';
+        el.innerHTML = `<div class="bh"><span>The film from the ticked versions, joined as Make film joins it${sound ? '' : ' · no sound'}${notes.length ? ` · ⚠ ${this.esc(notes.join(' · '))}` : ''}</span><button class="vsp-btn small" data-x="1" title="Close (Esc)">✕</button></div>`
+            + `<div class="bm"><video controls></video><div class="vsp-wait">looking for the film…</div></div>`
+            + `<div class="vsp-film"><span>Go to</span>${parts.map((p, k) => `<button class="vsp-btn small" data-at="${Math.max(0, p.at - (k ? 2 : 0))}" title="${k ? `2 s before Clip ${p.i} comes in` : 'The beginning'}">${k ? '→ ' : ''}Clip ${p.i}</button>`).join('')}</div>`;
+        let big = this.big = { el, proj: this.proj, urls: [] };
+        let video = el.querySelector('video'), wait = el.querySelector('.vsp-wait');
+        el.addEventListener('mousedown', e => e.target.tagName != 'VIDEO' && e.preventDefault());
+        el.querySelector('[data-x]').addEventListener('click', () => this.closeBig());
+        el.querySelectorAll('[data-at]').forEach(b => b.addEventListener('click', () => {
+            video.currentTime = Number(b.dataset.at);
+            video.play().catch(() => {});
+        }));
+        this.root.querySelector('.vsp-right').appendChild(el);
+        let get = async () => {
+            try {
+                return await this.blobUrl(path);
+            }
+            catch (e) {
+                if (!`${e.message}`.includes('file not found')) {
+                    throw e;
+                }
+                return null;
+            }
+        };
+        try {
+            let url = await get();
+            if (!url && this.big === big) {
+                let { width, height } = parts[0].v.info, shift = parts.find(p => !p.v.info.video)?.v.info.shift;
+                this.toSwarm(VSWorkflow.keptFilm({ clips, folders, files, sound, preview: { folder: folders[0], name } }), clips, { width, height, shift, files, keep: false });
+                wait.textContent = 'Joining the ticked versions to the film… No clip is made; it waits behind whatever Swarm is making now.';
+                let idle = 0;
+                while (!url && this.big === big) {
+                    await new Promise(r => setTimeout(r, 2000));
+                    url = await get();
+                    let s = (await this.request('GetCurrentStatus', {})).status;
+                    idle = s.waiting_gens + s.loading_models + s.waiting_backends + s.live_gens > 0 ? 0 : idle + 1;
+                    if (!url && idle >= 4) {
+                        url = await get();
+                        if (!url) {
+                            throw new Error('Swarm has finished and the film is not there. Swarm\'s own message says why; if there was none, ComfyUI does not have this Toolbox version\'s nodes yet (restart Swarm).');
+                        }
+                    }
+                }
+            }
+            if (this.big !== big) {
+                url && URL.revokeObjectURL(url);
+                return;
+            }
+            big.urls = [url];
+            wait.remove();
+            video.muted = !sound;
+            video.src = url;
+            video.play().catch(() => {});
+        }
+        catch (e) {
+            if (this.big === big) {
+                this.closeBig();
+            }
+            this.fail(`MoviePanel: the film could not be played: ${e.message}`);
+        }
     }
 });
 
