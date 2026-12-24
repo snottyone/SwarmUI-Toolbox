@@ -171,6 +171,37 @@ class ToolboxH3Continue:
         return ({**latent, "samples": nested((video, audio)), "noise_mask": nested((video_mask, audio_mask))},)
 
 
+class ToolboxH3NewSound:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "latent": ("LATENT", {"tooltip": "The empty latent of the clip, as it was made: same size and length."}),
+            "kept": ("LATENT", {"tooltip": "The finished clip whose picture stays."}),
+            "lock": ("INT", {"default": 0, "min": 0, "max": 243, "tooltip": "For a clip that continues another: the frames it took over. Their sound stays locked as it was when the clip was made. 0 = all of the sound is new."}),
+        }}
+
+    CATEGORY = "Toolbox/H3"
+    RETURN_TYPES = ("LATENT",)
+    FUNCTION = "lock"
+    DESCRIPTION = "Only the sound of a finished clip is made again: H3 gets its picture and cannot change it."
+
+    def lock(self, latent, kept, lock):
+        video, audio = (part.clone() for part in streams(latent))
+        old_video, old_audio = streams(kept)
+        if video.shape != old_video.shape:
+            raise ValueError(f"Toolbox H3: the kept clip has {timeline.frames_of(old_video.shape[2])} frames in {old_video.shape[4] * 16} x "
+                             f"{old_video.shape[3] * 16}, the new sound was asked for {timeline.frames_of(video.shape[2])} frames in "
+                             f"{video.shape[4] * 16} x {video.shape[3] * 16}")
+        video = old_video.to(video).clone()
+        video_mask, audio_mask = torch.zeros_like(video[:, :1]), torch.ones_like(audio[:, :1])
+        if lock:
+            a_steps = min(timeline.sound_step(lock), old_audio.shape[-1], audio.shape[-1])
+            audio[..., :a_steps] = old_audio[..., :a_steps].to(audio)
+            audio_mask[..., :a_steps] = timeline.sound_freedom(a_steps, lock).to(audio_mask)
+        nested = comfy.nested_tensor.NestedTensor
+        return ({**latent, "samples": nested((video, audio)), "noise_mask": nested((video_mask, audio_mask))},)
+
+
 class ToolboxH3Clip:
     @classmethod
     def INPUT_TYPES(cls):
@@ -280,13 +311,14 @@ class ToolboxH3Film:
 
 
 NODE_CLASS_MAPPINGS = {"ToolboxH3Begin": ToolboxH3Begin, "ToolboxH3Load": ToolboxH3Load, "ToolboxH3Keep": ToolboxH3Keep,
-                       "ToolboxH3Continue": ToolboxH3Continue, "ToolboxH3Clip": ToolboxH3Clip, "ToolboxH3Video": ToolboxH3Video,
+                       "ToolboxH3Continue": ToolboxH3Continue, "ToolboxH3NewSound": ToolboxH3NewSound, "ToolboxH3Clip": ToolboxH3Clip, "ToolboxH3Video": ToolboxH3Video,
                        "ToolboxH3VideoEnd": ToolboxH3VideoEnd, "ToolboxH3Film": ToolboxH3Film}
 NODE_DISPLAY_NAME_MAPPINGS = {
     "ToolboxH3Begin": "Toolbox H3: begin a clip",
     "ToolboxH3Load": "Toolbox H3: load a kept clip",
     "ToolboxH3Keep": "Toolbox H3: keep a clip",
     "ToolboxH3Continue": "Toolbox H3: continue a clip",
+    "ToolboxH3NewSound": "Toolbox H3: new sound for a kept clip",
     "ToolboxH3Clip": "Toolbox H3: add a clip",
     "ToolboxH3Video": "Toolbox H3: add a finished video",
     "ToolboxH3VideoEnd": "Toolbox H3: the end of a finished video",

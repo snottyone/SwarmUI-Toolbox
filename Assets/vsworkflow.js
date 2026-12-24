@@ -264,7 +264,11 @@ class VSWorkflow {
             if (first && c.pictures.length > 1) {
                 positive = add('SwarmMiniMaxH3AddKeyframes', { vae, latent, conditioning: positive, first_frame: first });
             }
-            if (before && c.lock) {
+            if (o.soundOf) {
+                // only the sound is made: the kept version's picture is locked, and so is the sound it took over from the clip before
+                latent = add('ToolboxH3NewSound', { latent, kept: add('ToolboxH3Load', { folder: o.soundOf }), lock: c.lock || 0 });
+            }
+            else if (before && c.lock) {
                 latent = add('ToolboxH3Continue', { latent, previous: before, frames: c.lock });
             }
             before = add('SwarmKSampler', {

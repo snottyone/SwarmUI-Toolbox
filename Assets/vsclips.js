@@ -364,8 +364,8 @@ Object.assign(VSPanelUI.prototype, {
         let run = this.isRunning(clip.id) ? this.proj.run : null;
         let chips = versions.map(v => {
             let running = run?.version == v.version, pick = t.pick == v.version && v.done;
-            let under = running ? 'running…' : v.info?.video ? 'finished video' : v.done ? (v.minutes === undefined ? '' : `${v.minutes} min`) : 'stopped';
-            return `<div class="vsp-take${t.view == v.version ? ' on' : ''}${running ? ' runs' : ''}" data-take="${v.version}" title="Shows its prompt and settings">${v.done ? `<span class="vsp-x play" data-playversion="${v.version}" title="Plays it, over the settings on the right">▶</span>` : ''}${running ? '' : `<span class="vsp-x" data-delversion="${v.version}" title="Delete this version">✕</span>`}`
+            let under = running ? 'running…' : v.info?.video ? 'finished video' : v.done && v.info?.sound_of ? `sound of ${this.shortName(v.info.sound_of)}` : v.done ? (v.minutes === undefined ? '' : `${v.minutes} min`) : 'stopped';
+            return `<div class="vsp-take${t.view == v.version ? ' on' : ''}${running ? ' runs' : ''}" data-take="${v.version}" title="Shows its prompt and settings">${v.done ? `<span class="vsp-x play" data-playversion="${v.version}" title="Plays it, over the settings on the right">▶</span>` : ''}${v.done && v.kept !== false && !v.info?.video && !running ? `<span class="vsp-x snd" data-resound="${v.version}" title="New sound only: this version's picture stays exactly as it is and only its sound is made again, from the Sound and Music fields as they are now. The result is a new version; this one stays.">♪</span>` : ''}${running ? '' : `<span class="vsp-x" data-delversion="${v.version}" title="Delete this version">✕</span>`}`
                 + (v.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="">` : '<div class="noimg"></div>') + `<div>${this.shortName(v.version)}${pick ? ' ✓' : ''}</div><small>${under}</small></div>`;
         });
         if (versions.length || t.drafts.length > 1) {
@@ -511,6 +511,25 @@ Object.assign(VSPanelUI.prototype, {
                 }
             }
             this.queue([{ clip: clip.id, take: this.takesOf(clip.id).view }]);
+        }
+        catch (e) {
+            this.fail(`MoviePanel: nothing started: ${e.message}`);
+        }
+    },
+
+    /** ♪ on a version (owner 2026-12-25: "Build it"): the same picture, only the sound made again, from the fields as they are now. A new version. */
+    async resound(name) {
+        try {
+            if (!await this.versionsReady()) {
+                return;
+            }
+            let doc = this.readDoc(), i = this.sel, clip = doc.clips[i];
+            this.syncTakes(doc);
+            if (this.isApproved(clip.id)) {
+                this.fail(`MoviePanel: Clip ${i} is approved, nothing of it is made again. Click "Approved" to take the approval off first.`);
+                return;
+            }
+            this.queue([{ clip: clip.id, take: this.takesOf(clip.id).view, sound: name }]);
         }
         catch (e) {
             this.fail(`MoviePanel: nothing started: ${e.message}`);
@@ -757,7 +776,17 @@ Object.assign(VSPanelUI.prototype, {
             return !!await this.takeSource(i, entry.take);
         }
         let { join, lock } = this.joinOf(i, doc), from = null, before = null;
-        if (join == 'continue') {
+        // "New sound only": the picture of that version stays, so its length, its size and what it took over stay too
+        let source = entry.sound ? this.version(entry.clip, entry.sound) : null;
+        if (entry.sound && !(source?.done && source.kept !== false && source.info && !source.info.video)) {
+            this.fail(`MoviePanel: Clip ${i}: ${this.shortName(entry.sound)} is no longer there, its sound cannot be made anew.`);
+            return false;
+        }
+        if (source) {
+            lock = source.info.made.lock || 0;
+            from = source.info.from || null;
+        }
+        else if (join == 'continue') {
             before = this.picked(doc.clips[i - 1].id);
             if (!before) {
                 this.fail(`MoviePanel: Clip ${i} continues Clip ${i - 1}, and that has no finished version.`);
@@ -772,6 +801,13 @@ Object.assign(VSPanelUI.prototype, {
         let { clips: [c], files, negative, size, shift } = parts;
         c.lock = lock;
         c.length = VSWorkflow.newFrames(c.seconds, !lock) + lock;
+        if (source) {
+            if (source.info.width != size.width || source.info.height != size.height) {
+                this.fail(`MoviePanel: ${this.shortName(entry.sound)} of Clip ${i} was made in ${source.info.width} × ${source.info.height}, the project is ${size.width} × ${size.height} now. Its sound cannot be made anew in another size.`);
+                return false;
+            }
+            Object.assign(c, { length: source.info.made.length, join: source.info.made.join, seconds: source.info.made.seconds });
+        }
         this.setStart(c, snap.start && !lock, snap.crop);
         if (before) {
             let b = before.info;
@@ -786,7 +822,7 @@ Object.assign(VSPanelUI.prototype, {
         }
         let pictures = await this.picturesToComfy([c]);
         this.ownFolder();
-        let info = { snap, made: c, width: size.width, height: size.height, shift, negative, files, from };
+        let info = { snap, made: c, width: size.width, height: size.height, shift, negative, files, from, ...(source ? { sound_of: entry.sound } : {}) };
         let d = await this.request('VSPanelClipNew', { film: proj.film, clip: t.key, data: JSON.stringify(info) });
         if (proj !== this.proj) {
             this.fail(`MoviePanel: Clip ${i} was not started, another project was opened.`);
@@ -802,7 +838,7 @@ Object.assign(VSPanelUI.prototype, {
         proj.run = { clip: entry.clip, key: t.key, version: d.version, folder: d.folder };
         this.quiet = 0;
         this.markDirty();
-        let workflow = VSWorkflow.film({ clips: [c], files, pictures, width: size.width, height: size.height, shift, negative, folder: d.folder, from: before?.folder, fromVideo: before?.info.video ? before.info.made : null });
+        let workflow = VSWorkflow.film({ clips: [c], files, pictures, width: size.width, height: size.height, shift, negative, folder: d.folder, from: before?.folder, fromVideo: before?.info.video ? before.info.made : null, soundOf: source?.folder });
         this.toSwarm(workflow, [c], { width: size.width, height: size.height, shift, files, keep: false, kept: `${proj.film}/${t.key}/${d.version}` });
         return true;
     },

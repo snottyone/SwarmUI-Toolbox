@@ -3567,7 +3567,7 @@ class VSPanelUI {
             }
             return !!x;
         };
-        if (hit('approve', id => this.toggleApproved(id)) || hit('enclip', id => this.toggleEnabled(id)) || hit('seedlock', id => this.lockSeed(id)) || hit('seedroll', id => this.rollSeed(id)) || hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('delversion', name => this.deleteChip(name)) || hit('playversion', name => this.playChip(name)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil()) || hit('cropstart', () => this.chooseCrop()) || hit('livestop', () => this.liveStop(t.closest('[data-livestop]')))) {
+        if (hit('approve', id => this.toggleApproved(id)) || hit('enclip', id => this.toggleEnabled(id)) || hit('seedlock', id => this.lockSeed(id)) || hit('seedroll', id => this.rollSeed(id)) || hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('delversion', name => this.deleteChip(name)) || hit('playversion', name => this.playChip(name)) || hit('resound', name => this.resound(name)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil()) || hit('cropstart', () => this.chooseCrop()) || hit('livestop', () => this.liveStop(t.closest('[data-livestop]')))) {
             return;
         }
         if (t.matches('.vsp-pic img, .vsp-ref img')) {
