@@ -971,11 +971,29 @@ Object.assign(VSPanelUI.prototype, {
                 t.view = id;
             }
             this.markDirty();
+            this.dropPreviews(`${this.proj.film}/${t.key}/${v.version}`);
         }
         catch (e) {
             this.fail(e.message);
         }
         this.render(true);
+    },
+
+    /** Takes a deleted version out of Swarm's previews too (owner 2026-12-24: "you don't remove what gets deleted in the panel ... those stays in
+     * swarm's previews"). If it is the one in the centre, the next one is shown as after Swarm's own Delete (User Settings: Delete Image Behavior). */
+    dropPreviews(kept) {
+        let blocks = [...document.getElementById('current_image_batch').querySelectorAll('.image-block')].filter(b => this.keptOf(b.dataset.metadata)?.join('/') == kept);
+        let shown = () => currentImgSrc && this.keptOf(currentMetadataVal)?.join('/') == kept;
+        if (shown()) {
+            let behavior = getUserSetting('ui.deleteimagebehavior', 'next'), next = behavior == 'next', open = imageFullView.isOpen();
+            if (behavior == 'nothing' || !(shiftToNextImagePreview(next, open) || shiftToNextImagePreview(!next, open))) {
+                imageFullView.close();
+            }
+        }
+        blocks.forEach(b => removeImageBlockFromBatch(b));
+        if (shown()) {
+            setCurrentImage(null);
+        }
     },
 
     /** Which kept clip a video in Swarm's preview is: [film, clip, version], or null. */
