@@ -1220,8 +1220,6 @@ class VSPanelUI {
         localStorage.setItem('h3studio_approved', '[]');
     }
 
-    /** The open project (as it is on screen) in the form VSWorkflow needs, or null when it has something the workflow cannot do: that is on
-     * screen then. own = for the Toolbox's own nodes. one = only clip one.index, with the prompt and settings of one.snap. */
     /** The project's size, and the nearest one that H3 can make. */
     filmSize(doc) {
         let core = this.coreDims();
@@ -1229,6 +1227,8 @@ class VSPanelUI {
         return { wanted, size: { width: Math.round(wanted.width / 32) * 32, height: Math.round(wanted.height / 32) * 32 } };
     }
 
+    /** The open project (as it is on screen) in the form VSWorkflow needs, or null when it has something the workflow cannot do: that is on
+     * screen then. own = for the Toolbox's own nodes. one = only clip one.index, with the prompt and settings of one.snap. */
     async workflowParts(own = false, one = null) {
         let doc = this.readDoc();
         if (one) {
