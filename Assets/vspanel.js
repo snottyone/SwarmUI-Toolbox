@@ -124,8 +124,64 @@ class VSPanelUI {
 
     // ---------- VideoStages' two fields ----------
 
+    /** VideoStages is on this page. Without it the panel keeps the clips itself (owner 2026-12-24: "i want to disable and uninstall VS for good",
+     * "make sure we're standalone"). */
+    hasVs() {
+        return !!document.getElementById('input_videostages');
+    }
+
     dataInput() {
-        return document.getElementById('input_videostages');
+        return document.getElementById('input_videostages') || this.ownField();
+    }
+
+    /** The panel's own field for the clips on a page without VideoStages. It is not one of Swarm's settings: only the panel reads it. It starts
+     * with the panel's own copy of the project, which the browser keeps at every change (vsp_copy). */
+    ownField() {
+        if (this.ownEl) {
+            return this.ownEl;
+        }
+        if (!this.promptInput()) {
+            return null; // Swarm has not built its fields yet
+        }
+        let el = document.createElement('textarea');
+        el.id = 'vsp_own_data';
+        el.style.display = 'none';
+        try {
+            let copy = this.loadJson('vsp_copy', null);
+            if (copy?.videostages) {
+                this.ownFiles(copy.videostages);
+                el.value = JSON.stringify(copy.videostages);
+            }
+        }
+        catch (e) {
+            this.fail(`MoviePanel: its copy of the last project could not be read (${e.message}). Open the project from its file.`);
+        }
+        document.body.append(el);
+        this.ownEl = el;
+        return el;
+    }
+
+    /** Without VideoStages a clip only names its files: a project picture by its file name, a video or sound file by its path in the project. */
+    ownFiles(vs) {
+        for (let clip of vs.clips || []) {
+            (clip.references || []).forEach(r => delete r.vspPicture);
+            (clip.keyframes || []).forEach(k => delete k.vspPicture);
+            for (let key of ['initVideo', 'uploadedAudio']) {
+                delete clip[key]?.vspPath;
+            }
+        }
+    }
+
+    /** A picture for a clip. VideoStages wants the picture itself; without it the clip only names the project picture. Either way the file is read once,
+     * so a picture that cannot be read is said now. */
+    async dataFor(path) {
+        let data = await this.image(path);
+        return this.hasVs() ? data : '';
+    }
+
+    /** A video or sound file for a clip, as dataFor. */
+    async mediaFor(path) {
+        return this.hasVs() ? await this.media(path) : '';
     }
 
     promptInput() {
@@ -325,7 +381,7 @@ class VSPanelUI {
         try {
             if (!this.keepReady) {
                 // VideoStages puts its own copy back during its first 2 seconds and would write over ours
-                this.keepFrom ??= Date.now() + 3000;
+                this.keepFrom ??= Date.now() + (this.hasVs() ? 3000 : 0);
                 if (Date.now() < this.keepFrom) {
                     return;
                 }
@@ -710,7 +766,7 @@ class VSPanelUI {
     }
 
     async referenceFor(path) {
-        let data = await this.image(path);
+        let data = await this.dataFor(path);
         return {
             id: `clip_reference_vsp_${Date.now()}_${Math.floor(Math.random() * 1e6)}`,
             kind: 'image', source: 'Upload', uploadedMedia: { data, fileName: this.baseName(path) },
@@ -766,9 +822,37 @@ class VSPanelUI {
         return [...document.querySelectorAll('#videostages-editor button')].find(b => b.textContent.trim() == '+ Add clip');
     }
 
+    /** Without VideoStages: a new clip as VideoStages made it - the length, the settings and the LoRAs of the clip before, no picture. */
+    addOwnClip() {
+        let doc = this.readDoc(), prev = doc.clips[doc.clips.length - 1];
+        let id = `${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`; // never the id of a deleted clip: its kept versions are filed under it
+        let stage = prev?.stages?.[0] ? JSON.parse(JSON.stringify(prev.stages[0])) : {
+            skipped: false, control: 0.5, controlNetStrength: 0.8, icLoraStrengths: [], keyframeStrengths: [], upscale: 1, upscaleMethod: 'pixel-lanczos',
+            model: this.DEFAULT_MODEL, modelProfileId: 'minimax-h3', steps: 16, cfgScale: 1, sampler: 'euler', scheduler: 'beta', h3AttentionWindowSeconds: 0,
+            modelAttentionBackend: 'comfy kitchen attention', modelAttentionBackendEnabled: false, useSparseAttention: 'sol', useSparseAttentionEnabled: false, loras: []
+        };
+        stage.id = `stage_${id}_0`;
+        stage.keyframeStrengths = [];
+        stage.icLoraStrengths = [];
+        doc.clips.push({
+            id: `clip_${id}`, architectureHint: 'minimax', modelProfileId: 'minimax-h3', skipped: false, boundaryOut: 'cut', boundaryOutCarryAudio: false,
+            boundaryOutReferenceScale: 1, boundaryOutReferenceIncludeSoundtrack: true, boundaryOutOverlap: 39, duration: prev?.duration || 5, useSeedVr: false,
+            audioOnly: false, refFraming: 'crop', h3TextEncoder: prev?.h3TextEncoder || 'default', h3ReferenceImageSize: 'match', audioSource: 'Native', icLoras: [],
+            saveAudioTrack: false, clipLengthFromAudio: false, clipLengthFromControlNet: false, reuseAudio: false, uploadedAudio: null,
+            uploadedAudioDurationSeconds: 0, uploadedAudioStartSeconds: 0, uploadedAudioLengthSeconds: 0, initVideo: null, retake: null, keyframes: [],
+            references: [], stages: [stage]
+        });
+        this.writeDoc(doc);
+        return doc.clips.length - 1;
+    }
+
     /** Adds a clip through VideoStages' own '+ Add clip' (its defaults, settings from the clip before); resolves to the new clip's index. */
     addVsClip() {
         return new Promise((resolve, reject) => {
+            if (!this.hasVs()) {
+                resolve(this.addOwnClip());
+                return;
+            }
             let button = this.vsAddButton();
             if (!button) {
                 reject(new Error('MoviePanel: VideoStages\' "+ Add clip" button was not found - is VideoStages loaded on this page?'));
@@ -1050,7 +1134,7 @@ class VSPanelUI {
         // video and sound files: kept as their path (owner: "by path")
         let byPath = (holder, key, what) => {
             let m = holder?.[key];
-            if (!m?.data) {
+            if (!m || (!m.data && !m.fileName)) {
                 return;
             }
             let path = m.fileName && this.proj.media[m.fileName];
@@ -1496,6 +1580,10 @@ class VSPanelUI {
 
     /** Reads the pictures, video and sound files a saved project names by path back into its VideoStages data. */
     async fillFiles(vs, problems) {
+        if (!this.hasVs()) {
+            this.ownFiles(vs);
+            return;
+        }
         for (let clip of vs.clips || []) {
             let keep = [];
             for (let ref of clip.references || []) {
@@ -1883,7 +1971,7 @@ class VSPanelUI {
      * empty one: a new project, the picture in the project pictures AND as Clip 0's reference. A project open: the picture only joins the pictures. */
     async useAsReference(path) {
         if (!this.dataInput()) {
-            this.fail('Pic box: this Swarm page has no VideoStages.');
+            this.fail('Pic box: the page is still loading.');
             return;
         }
         path = this.localPath(path);
@@ -1914,7 +2002,7 @@ class VSPanelUI {
 
     open() {
         if (!this.dataInput()) {
-            this.fail('MoviePanel: this Swarm page has no VideoStages.');
+            this.fail('MoviePanel: the page is still loading.');
             return;
         }
         this.root.classList.add('show');
@@ -2477,7 +2565,7 @@ class VSPanelUI {
             let data = k.uploadedImage?.data || '';
             let path = name && this.proj.pictures.find(p => this.baseName(p) == name);
             let img = k.source != 'Upload' ? '' : data.startsWith('data:') ? `<img src="${data}">` : path ? `<img data-pic="${this.esc(path)}" alt="">`
-                : `<div class="vsp-thumb vsp-hint" style="width:120px;height:68px;padding:4px">${name ? 'not a project picture - shown in VideoStages\' tab' : 'no picture yet'}</div>`;
+                : `<div class="vsp-thumb vsp-hint" style="width:120px;height:68px;padding:4px">${name ? 'not a project picture' : 'no picture yet'}</div>`;
             return `<div class="vsp-ref">${img}<div style="flex:1"><b>Keyframe ${ki}</b>${name ? ` · <span class="vsp-soft">${this.esc(name)}</span>` : ''}<div class="vsp-grid">`
                 + `<div class="vsp-f"><label>Image Source</label><select data-kf="${ki}" data-kfkey="source">${this.opts(sources, k.source)}</select></div>`
                 + `<div class="vsp-f"><label>Attach at Frame${max ? ` (1-${max})` : ''}</label><input type="number" min="1"${max ? ` max="${max}"` : ''} step="1" data-kf="${ki}" data-kfkey="frame" value="${k.frame ?? 1}"></div>`
@@ -2494,7 +2582,7 @@ class VSPanelUI {
     async keyframePicture(ki, path, add = false) {
         let data;
         try {
-            data = await this.image(path);
+            data = await this.dataFor(path);
         }
         catch (e) {
             this.fail(e.message);
@@ -2706,7 +2794,7 @@ class VSPanelUI {
             }
             let data;
             try {
-                data = await this.media(path);
+                data = await this.mediaFor(path);
             }
             catch (e) {
                 this.fail(e.message);
@@ -2802,7 +2890,7 @@ class VSPanelUI {
             }
             let data;
             try {
-                data = await this.media(path);
+                data = await this.mediaFor(path);
             }
             catch (e) {
                 this.fail(e.message);
@@ -2882,7 +2970,7 @@ class VSPanelUI {
             let img = r.kind != 'image' ? `<div class="vsp-thumb" style="width:120px;height:68px"></div>`
                 : data.startsWith('data:') ? `<img src="${data}">`
                 : path ? `<img data-pic="${this.esc(path)}" alt="">`
-                : `<div class="vsp-thumb vsp-hint" style="width:120px;height:68px;padding:4px">${r.uploadedMedia?.fileName ? 'not a project picture - shown in VideoStages\' tab' : 'no picture'}</div>`;
+                : `<div class="vsp-thumb vsp-hint" style="width:120px;height:68px;padding:4px">${r.uploadedMedia?.fileName ? 'not a project picture' : 'no picture'}</div>`;
             return `<div class="vsp-ref">${img}<div><b>&lt;${r.kind == 'image' ? 'Picture' : r.kind == 'video' ? 'Video' : 'Audio'} ${ri + 1}&gt;</b> · ${this.esc(r.source)}`
                 + `<div class="vsp-soft">${this.esc(r.uploadedMedia?.fileName || '')}</div></div><span class="vsp-x" data-delref="${ri}" title="Remove">✕</span></div>`;
         }).join('') || '<div class="vsp-hint">none</div>';
@@ -3058,10 +3146,10 @@ class VSPanelUI {
         let clips = doc.clips.map((c, i) => (i ? this.joinRow(doc.clips[i - 1], i - 1) : '') + this.clipCard(c, i, doc)).join('');
         let left = this.cols.left || 330, mid = this.cols.mid || 640;
         this.root.innerHTML = `<div class="vsp-head"><span class="vsp-title">MoviePanel</span>`
-            + `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle?.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>`
+            + (toggle ? `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>` : '')
             + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button><button class="vsp-btn" data-act="workflow" title="Saves the project as a ComfyUI workflow with locked joins (node pack ComfyUI-H3-TimelineLongVideos) into the Comfy tab's Workflows bar">Save as Comfy workflow</button>`
             + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
-            + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makeenabled" title="Makes one new version of every clip that is switched to Enabled in the list on the left, in the film's order; a clip that continues goes on from the new version of the clip before">Make enabled clips</button><button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button><button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">Generate without VS</button><button class="vsp-btn em big" data-act="generate">Generate</button><button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
+            + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makeenabled" title="Makes one new version of every clip that is switched to Enabled in the list on the left, in the film's order; a clip that continues goes on from the new version of the clip before">Make enabled clips</button><button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button><button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">${this.hasVs() ? 'Generate without VS' : 'Generate'}</button>${this.hasVs() ? '<button class="vsp-btn em big" data-act="generate">Generate</button>' : ''}<button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
             + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button></div>`
             + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
@@ -3821,8 +3909,9 @@ class VSPanelUI {
         }
         setInterval(() => this.watchRun(), 3000);
         let addButton = () => {
-            let link = document.querySelector('a[href="#VideoStages-Timeline-Tab"]');
-            if (!link) {
+            // beside VideoStages' own tab; without VideoStages at the end of the same row (Swarm's bottom bar)
+            let link = document.querySelector('a[href="#VideoStages-Timeline-Tab"]'), row = document.getElementById('bottombartabcollection');
+            if (!link && !(row && this.promptInput() && !this.hasVs())) {
                 setTimeout(addButton, 500);
                 return;
             }
@@ -3833,7 +3922,12 @@ class VSPanelUI {
                 e.preventDefault();
                 this.open();
             });
-            link.closest('li').after(item);
+            if (link) {
+                link.closest('li').after(item);
+            }
+            else {
+                row.append(item);
+            }
         };
         addButton();
     }
