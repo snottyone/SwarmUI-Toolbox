@@ -644,6 +644,132 @@ class VSPanelUI {
         return body == this.renderClip(f, continued).trim() || (!continued && body == this.renderClip(f, false, false).trim());
     }
 
+    // ---------- the text read back into the fields (owner 2026-12-24: "with a highly structured block of text like the final swarm prompt, wtf is
+    // the problem with reversing that into components?") ----------
+
+    /** "pushes in of her face with small amplitude at slow speed" -> the four camera fields. */
+    cameraParts(text) {
+        let out = { camera: '', camera_of: '', amplitude: '', speed: '' }, rest = text.trim();
+        for (let key of ['speed', 'amplitude']) {
+            let hit = (this.choices[key] || []).find(c => rest.toLowerCase().endsWith(c.toLowerCase()));
+            if (hit) {
+                out[key] = hit;
+                rest = rest.slice(0, -hit.length).trim();
+            }
+        }
+        let move = [...(this.choices.camera || [])].sort((a, b) => b.length - a.length).find(c => rest.toLowerCase().startsWith(c.toLowerCase()));
+        out.camera = move || rest;
+        out.camera_of = move ? rest.slice(move.length).trim() : '';
+        return out;
+    }
+
+    /** Fields that stand side by side in the template with only a blank between them: a dropdown takes its longest choice the text begins with, the
+     * camera its "The camera ... ." sentence, the last field the rest. */
+    partsOf(chunk, fields) {
+        let vals = {}, rest = chunk.trim();
+        fields.forEach((fl, n) => {
+            if (fl.kind == 'camera') {
+                let m = rest.match(/^The camera\s+([^.]*)\.\s*/);
+                Object.assign(vals, this.cameraParts(m ? m[1] : ''));
+                rest = m ? rest.slice(m[0].length) : rest;
+            }
+            else if (n == fields.length - 1) {
+                vals[fl.name] = rest;
+                rest = '';
+            }
+            else {
+                let low = rest.toLowerCase();
+                let hit = [...(this.choices[fl.name] || [])].sort((a, b) => b.length - a.length)
+                    .find(c => low.startsWith(c.toLowerCase()) && (rest.length == c.length || /\s/.test(rest[c.length])));
+                vals[fl.name] = hit ? rest.slice(0, hit.length) : '';
+                rest = hit ? rest.slice(hit.length).trim() : rest;
+            }
+        });
+        if (rest) { // the camera was last and text is left: nothing is dropped
+            let last = fields[fields.length - 1];
+            vals[last.kind == 'camera' ? 'camera_of' : last.name] = `${vals[last.kind == 'camera' ? 'camera_of' : last.name] || ''} ${rest}`.trim();
+        }
+        return vals;
+    }
+
+    /** Reads a clip's prompt text with a template: {field: value}, or null when the text does not have the template's lines. */
+    readText(body, templateName) {
+        let text = this.templates?.[templateName];
+        if (text === undefined || !body) {
+            return null;
+        }
+        let known = {};
+        this.fieldsOf(text).forEach(fl => known[(fl.project ? '@' : '') + fl.name] = fl);
+        let freed = '\x01', esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+        let pieces = text.trim().replace(this.FREED, freed).split(new RegExp(`(${this.MARKER.source}|${freed})`));
+        // split() also gives the marker's own groups: [text, whole, at, name, default, text, ...]; for the framing sentence the three are undefined
+        let re = '^\\s*', groups = [], open = null;
+        for (let i = 0; i < pieces.length; i += 5) {
+            let lit = pieces[i] || '', whole = pieces[i + 1];
+            if (open && lit.trim() === '' && whole && whole != freed) {
+                // only a blank between two fields: they are read as one piece
+            }
+            else {
+                open = null;
+                re += esc(lit);
+            }
+            if (whole === undefined) {
+                break;
+            }
+            if (whole == freed) {
+                open = null;
+                re += '(?:[;\\s]*the framing is not kept\\.)?';
+                continue;
+            }
+            let fl = known[(pieces[i + 2] == '@' ? '@' : '') + pieces[i + 3]];
+            if (open) {
+                open.push(fl);
+            }
+            else {
+                open = [fl];
+                groups.push(open);
+                re += '([\\s\\S]*?)';
+            }
+        }
+        let m = body.trim().match(new RegExp(re + '\\s*$'));
+        if (!m) {
+            return null;
+        }
+        let vals = {};
+        groups.forEach((fields, g) => Object.assign(vals, this.partsOf(m[g + 1], fields.filter(fl => !fl.project))));
+        return vals;
+    }
+
+    /** A clip's text that the fields did not write - typed in Swarm's prompt box or in the panel's own prompt box, or copied from another clip - is
+     * read back into the fields. A text that does not have the template's lines stays as it is, and the fields with it. */
+    syncFields(doc) {
+        if (!this.templates || !this.choices) {
+            return;
+        }
+        doc.clips.forEach((clip, i) => {
+            let f = this.proj.fields[clip.id], body = this.clipBody(i);
+            if (!f || f.template == this.RAW || !body) {
+                return;
+            }
+            let continued = this.isContinued(i, doc);
+            if (this.isOwnText(body, f, continued)) {
+                return;
+            }
+            let forms = f.template == 'next_clip' ? (continued ? [this.CONTINUED, f.template] : [f.template, this.CONTINUED]) : [f.template];
+            let vals = forms.map(t => this.readText(body, t)).find(v => v);
+            if (!vals || Object.keys(vals).every(k => `${f.values[k] ?? ''}` == vals[k])) {
+                return;
+            }
+            Object.assign(f.values, vals);
+            this.markDirty();
+            // the same words with other blanks: the fields' own text takes its place, so nothing is marked as typed by hand
+            let own = this.renderClip(f, continued), flat = t => t.replace(/\s+/g, '');
+            if (own != body && flat(own) == flat(body)) {
+                this.setClipBody(i, own);
+            }
+        });
+    }
+
     newFields(template, previous) {
         let f = { template, values: {} };
         if (template == this.RAW) {
@@ -2304,9 +2430,9 @@ class VSPanelUI {
             let text = this.templates[f.template] || '';
             inner += `<div class="vsp-grid" style="margin-top:6px">${this.fieldsOf(text).map(fl => this.fieldInput(fl, f, clip.id)).join('')}</div>`;
             if (outside) {
-                inner += `<div class="vsp-warn">This clip's prompt was changed outside the panel (VideoStages or Swarm's prompt box). The next field change here writes the fields' text over it.</div>`;
+                inner += `<div class="vsp-warn">This clip's prompt has text that the fields cannot hold (lines or words outside the template). It is used as it stands here; the next change in a field above writes the fields' text over it.</div>`;
             }
-            inner += `<div class="vsp-f full" style="margin-top:6px"><label>Clip prompt as it goes to Swarm</label><textarea readonly rows="6" data-box="${clip.id}:final">${this.esc(rendered)}</textarea></div>`;
+            inner += `<div class="vsp-f full" style="margin-top:6px"><label>Clip prompt as it goes to Swarm - you can type here, the fields above follow</label><textarea rows="6" data-finaltext="1" data-box="${clip.id}:final">${this.esc(outside ? body : rendered)}</textarea></div>`;
         }
         let sum = f.template == this.RAW ? 'text' : `${f.template} · ${[f.values?.shot, f.values?.angle].filter(x => x).join(' ')}`;
         return this.fold('prompt', `Prompt · Clip ${i}`, sum, inner);
@@ -3197,6 +3323,12 @@ class VSPanelUI {
             return;
         }
         this.syncJoinLines(doc);
+        try {
+            this.syncFields(doc);
+        }
+        catch (e) {
+            this.fail(`MoviePanel: the prompt text could not be read back into the fields: ${e.message}`);
+        }
         this.syncTakes(doc);
         this.keepBoxHeights();
         let scroll = [...this.root.querySelectorAll('.vsp-col')].map(c => c.scrollTop);
@@ -3661,6 +3793,12 @@ class VSPanelUI {
             }
             t.insertAdjacentHTML('beforeend', `<option>${this.esc(own)}</option>`);
             t.value = own;
+        }
+        if (t.dataset.finaltext) {
+            this.setClipBody(this.sel, t.value.trim());
+            this.markDirty();
+            this.render(true);
+            return;
         }
         if (t.dataset.copyprompt) {
             if (t.value !== '') {
