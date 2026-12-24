@@ -26,6 +26,10 @@ class VSPanelUI {
         this.MARKER = /\{(@?)([A-Za-z_][A-Za-z0-9_]*)(?:=([^}]*))?\}/g;
         this.EMPTY = '\x00';
         this.HELD = 'vst-browser-media:';
+        this.goodMedia = new Set(); // handle + file name of pictures VideoStages has in this page
+        this.fillTries = {};
+        this.learning = null;
+        this.filling = null;
         // what "Same for all clips" keeps alike; own = has an on/off switch of its own (key + 'Enabled')
         this.SHARED = [
             { key: 'model', text: v => this.baseName(v).replace(/\.safetensors$/i, '') || 'no model' },
@@ -161,6 +165,11 @@ class VSPanelUI {
         }
         finally {
             this.own--;
+        }
+        let names = new Set(doc.clips.flatMap(c => [...(c.references || []).map(r => r.uploadedMedia), ...(c.keyframes || []).map(k => k.uploadedImage)])
+            .filter(m => `${m?.data ?? ''}`.startsWith('data:')).map(m => m.fileName));
+        if (names.size) {
+            this.learning = this.learnHandles(el, names);
         }
     }
 
@@ -1377,42 +1386,108 @@ class VSPanelUI {
         return found;
     }
 
+    /** The pictures of the clips (references, keyframes) that VideoStages holds only in the open page. */
+    heldPictures(doc) {
+        return doc.clips.flatMap(c => [...(c.references || []).filter(r => r.kind == 'image').map(r => r.uploadedMedia), ...(c.keyframes || []).map(k => k.uploadedImage)])
+            .filter(m => `${m?.data ?? ''}`.startsWith(this.HELD));
+    }
+
+    mediaKey(m) {
+        return `${m.data} ${m.fileName}`;
+    }
+
+    /** A picture was just written with its data: as soon as VideoStages has swapped that for its short handle, the handle is known to be good. */
+    async learnHandles(el, names) {
+        for (let i = 0; i < 50; i++) {
+            if (el !== this.dataInput()) {
+                return; // Swarm built its fields anew meanwhile
+            }
+            if (!el.value.includes('"data:')) {
+                this.heldPictures(this.readDoc()).filter(m => names.has(m.fileName)).forEach(m => this.goodMedia.add(this.mediaKey(m)));
+                return;
+            }
+            await new Promise(r => setTimeout(r, 50));
+        }
+    }
+
     /** After a reload VideoStages knows only the names of its uploaded pictures and stops every start with "Reselect browser-local
-     * VideoStages media" (owner 2026-12-24: "THIS is inevitable, or fixable?"). The project's pictures (references, keyframes) are read
-     * from their files again. before = the media the data had when the page came up, all of it lost. */
-    async bringPicturesBack(before) {
-        let key = m => `${m.data} ${m.fileName}`;
-        let lost = new Set(before.map(key));
+     * VideoStages media" (owner 2026-12-24: "THIS is inevitable, or fixable?"). The project's pictures are then read from their files again.
+     * Looked at once a second and before Generate, not only when the page comes up: Swarm and VideoStages put other copies of the project back
+     * later on, with other handles (same day, after a restart). A picture that is fine is just written again and keeps its handle. */
+    async fillPictures() {
+        let el = this.dataInput();
+        if (!el || !el.value.includes(this.HELD) || el.value == this.picturesSeen) {
+            return;
+        }
+        let key = m => this.mediaKey(m);
+        let missing = doc => this.heldPictures(doc).filter(m => !this.goodMedia.has(key(m)) && this.proj.pictures.some(p => this.baseName(p) == m.fileName));
         let pictures = {}, problems = [];
-        let clipPictures = doc => doc.clips.flatMap(c => [...(c.references || []).filter(r => r.kind == 'image').map(r => r.uploadedMedia), ...(c.keyframes || []).map(k => k.uploadedImage)])
-            .filter(m => m && lost.has(key(m)));
-        for (let name of new Set(clipPictures(this.readDoc()).map(m => m.fileName))) {
+        for (let name of new Set(missing(this.readDoc()).map(m => m.fileName))) {
             let path = this.proj.pictures.find(p => this.baseName(p) == name);
-            if (path) {
-                try {
-                    pictures[name] = await this.image(path);
+            this.fillTries[name] = (this.fillTries[name] || 0) + 1;
+            if (this.fillTries[name] > 5) {
+                if (this.fillTries[name] == 6) {
+                    problems.push(`${path}: VideoStages does not keep it`);
                 }
-                catch (e) {
-                    problems.push(`${path}: ${e.message}`);
-                }
+                continue;
+            }
+            try {
+                pictures[name] = await this.image(path);
+            }
+            catch (e) {
+                this.fillTries[name] = 6; // said once
+                problems.push(`${path}: ${e.message}`);
             }
         }
-        if (Object.keys(pictures).length) {
-            let doc = this.readDoc();
-            let back = new Set(clipPictures(doc).filter(m => pictures[m.fileName]));
-            this.heldMedia(doc).filter(m => lost.has(key(m))).forEach((m, i) => {
-                // The others stay lost, under a name of their own: VideoStages numbers its media from 1 again after a reload, so an old number
-                // would now show one of the new pictures.
-                m.data = back.has(m) ? pictures[m.fileName] : `${this.HELD}lost-${i}`;
+        let doc = this.readDoc();
+        let back = new Set(missing(doc).filter(m => pictures[m.fileName]));
+        if (back.size) {
+            let good = new Set(this.heldPictures(doc).filter(m => this.goodMedia.has(key(m))));
+            this.heldMedia(doc).forEach((m, i) => {
+                if (back.has(m)) {
+                    m.data = pictures[m.fileName];
+                }
+                else if (!this.filledOnce && !good.has(m)) {
+                    // Lost with the reload and no project picture. It gets a name of its own: VideoStages numbers its media from 1 again, so the
+                    // old number would now show one of the new pictures.
+                    m.data = `${this.HELD}lost-${i}`;
+                }
             });
             this.writeDoc(doc);
+            await this.learning;
+            back.forEach(m => this.goodNow(m.fileName) && delete this.fillTries[m.fileName]);
             if (this.isOpen()) {
                 this.render();
             }
         }
+        this.filledOnce = true;
+        this.picturesSeen = missing(this.readDoc()).some(m => (this.fillTries[m.fileName] || 0) < 6) ? null : this.dataInput()?.value;
         if (problems.length) {
-            this.fail('MoviePanel: after the reload these project pictures could not be loaded again:\n' + problems.join('\n'));
+            this.fail('MoviePanel: these project pictures could not be put back into VideoStages:\n' + problems.join('\n'));
         }
+    }
+
+    goodNow(name) {
+        return this.heldPictures(this.readDoc()).filter(m => m.fileName == name).every(m => this.goodMedia.has(this.mediaKey(m)));
+    }
+
+    /** Runs fillPictures, one at a time. Not in the first 3 s: for 2 s after a reload VideoStages puts its own saved data back over every change. */
+    picturesReady() {
+        return this.filling ??= (async () => {
+            try {
+                await new Promise(r => setTimeout(r, Math.max(0, (this.fillFrom ?? 0) - Date.now())));
+                await this.fillPictures();
+            }
+            catch (e) {
+                if (this.fillFailed != e.message) {
+                    this.fillFailed = e.message;
+                    this.fail(`MoviePanel: the pictures could not be put back into VideoStages: ${e.message}`);
+                }
+            }
+            finally {
+                this.filling = null;
+            }
+        })();
     }
 
     async openProject(name) {
@@ -2745,7 +2820,7 @@ class VSPanelUI {
         else if (act == 'generate') {
             // owner: "clicking generate should close the panel"
             this.close();
-            document.getElementById('alt_generate_button')?.click();
+            this.picturesReady().then(() => document.getElementById('alt_generate_button')?.click());
         }
         else if (act == 'addclip') {
             let pick = this.root.querySelector('[data-nexttmpl]').value;
@@ -3210,17 +3285,8 @@ class VSPanelUI {
                 setTimeout(lookForLost, 500);
                 return;
             }
-            let failed = e => this.fail(`MoviePanel: the pictures could not be put back into VideoStages after the reload: ${e.message}`);
-            try {
-                let before = this.heldMedia(this.readDoc());
-                if (before.length) {
-                    // for 2 s after a reload VideoStages puts its own saved data back over every change
-                    setTimeout(() => this.bringPicturesBack(before).catch(failed), 3000);
-                }
-            }
-            catch (e) {
-                failed(e);
-            }
+            this.fillFrom = Date.now() + 3000;
+            setInterval(() => this.picturesReady(), 1000);
         };
         lookForLost();
         setInterval(() => this.keepTick(), 1000);
