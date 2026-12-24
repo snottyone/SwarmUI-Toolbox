@@ -924,6 +924,64 @@ class VSPanelUI {
         }
     }
 
+    /** A clip that continues takes the prompt of the clip before as it stands in Swarm's prompt, text for text, also what was typed there by hand
+     * (owner 2026-12-24: "why would continue not take the whole prompt shit with it", "copy the swarm prompt over instead of 17 fields' content").
+     * The fields are those of the clip before too, so the form shows what the text says. */
+    takePrompt(index) {
+        let doc = this.readDoc(), clip = doc.clips[index], before = doc.clips[index - 1];
+        let p = before && this.proj.fields[before.id], body = this.clipBody(index - 1);
+        this.proj.fields[clip.id] = p ? JSON.parse(JSON.stringify(p)) : { template: this.RAW, raw: body || '' };
+        this.writeClip(index);
+        if (body !== null && body !== undefined) {
+            this.setClipBody(index, body);
+        }
+    }
+
+    /** The join before clip 'index' was set to continue: a clip that was only added and has nothing written yet takes the whole prompt of the clip
+     * before. A clip with anything of its own in it stays as it is. */
+    continuePrompt(index) {
+        let doc = this.readDoc(), clip = doc.clips[index], before = doc.clips[index - 1];
+        let f = clip && this.proj.fields[clip.id], p = before && this.proj.fields[before.id];
+        if (!f || !p || f.template == this.RAW || p.template == this.RAW || !this.templates) {
+            return;
+        }
+        if (JSON.stringify(f.values) != JSON.stringify(this.newFields(f.template, p).values)) {
+            return;
+        }
+        this.takePrompt(index);
+    }
+
+    /** '+ Continue': a new clip that goes on from the last one, with everything of it - prompt, length, settings, LoRAs, picture - and the join set
+     * to continue (as the Comfy timeline's "duplicate the last column and append it as the next segment"). */
+    async addContinued() {
+        try {
+            await this.loadTemplates();
+            let doc = this.readDoc(), last = doc.clips.length - 1, before = doc.clips[last];
+            if (!before) {
+                this.fail('MoviePanel: there is no clip to continue.');
+                return;
+            }
+            let name = (before.references || []).find(r => r.kind == 'image')?.uploadedMedia?.fileName;
+            let path = name && this.proj.pictures.find(p => this.baseName(p) == name);
+            let index = await this.addVsClip();
+            this.minimaxModel(index);
+            this.editDoc(d => {
+                d.clips[last].boundaryOut = 'continue';
+                d.clips[index].stages.forEach((stage, si) => before.stages[si] && Object.assign(stage, JSON.parse(JSON.stringify(before.stages[si])), { id: stage.id }));
+            });
+            if (path) {
+                await this.setReference(index, path);
+            }
+            this.takePrompt(index);
+            this.sel = index;
+            this.markDirty();
+            this.render();
+        }
+        catch (e) {
+            this.fail(e.message);
+        }
+    }
+
     async addClip(template) {
         try {
             await this.loadTemplates();
@@ -2498,6 +2556,9 @@ class VSPanelUI {
 
     /** Beside the Generate buttons, so that a leftover in one clip cannot hide. */
     differHtml(doc) {
+        if (this.proj.perClip) {
+            return ''; // "Same for all clips" is off: the clips differ on purpose (owner 2026-12-24: "why would it say that?")
+        }
         let list = this.clipDifferences(doc);
         return list.length ? `<span class="vsp-differ" title="${this.esc('The clips do not all have the same settings:\n' + list.join('\n'))}">⚠ ${this.esc(list.join(' · '))}</span>` : '';
     }
@@ -3151,7 +3212,7 @@ class VSPanelUI {
             + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
             + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makeenabled" title="Makes one new version of every clip that is switched to Enabled in the list on the left, in the film's order; a clip that continues goes on from the new version of the clip before">Make enabled clips</button><button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button><button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">${this.hasVs() ? 'Generate without VS' : 'Generate'}</button>${this.hasVs() ? '<button class="vsp-btn em big" data-act="generate">Generate</button>' : ''}<button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
-            + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button></div>`
+            + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button>${doc.clips.length ? `<button class="vsp-btn" data-act="addcontinue" title="A new clip that goes on from Clip ${doc.clips.length - 1}, with everything of it: prompt, length, settings, LoRAs and picture. The join is set to continue.">+ Continue</button>` : ''}</div>`
             + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
             + `<button class="vsp-btn small" data-act="addpics" style="margin-top:6px">Add…</button><div class="vsp-paste"><textarea rows="3" placeholder="Picture paths, one per line"></textarea><button class="vsp-btn small" data-act="addpaths">Add these</button></div></div>`
             + `<div class="vsp-grip" data-grip="left"></div>`
@@ -3412,6 +3473,9 @@ class VSPanelUI {
             this.close();
             this.picturesReady().then(() => document.getElementById('alt_generate_button')?.click());
         }
+        else if (act == 'addcontinue') {
+            this.addContinued();
+        }
         else if (act == 'addclip') {
             let pick = this.root.querySelector('[data-nexttmpl]').value;
             this.nextTemplate = null;
@@ -3633,6 +3697,9 @@ class VSPanelUI {
             this.editDoc(d => {
                 d.clips[parseInt(t.dataset.join)].boundaryOut = t.value;
             });
+            if (t.value == 'continue') {
+                this.continuePrompt(parseInt(t.dataset.join) + 1);
+            }
             this.render(true);
             return;
         }
