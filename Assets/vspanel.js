@@ -1518,6 +1518,52 @@ class VSPanelUI {
         return this.heldPictures(this.readDoc()).filter(m => m.fileName == name).every(m => this.goodMedia.has(this.mediaKey(m)));
     }
 
+    /** VideoStages' own test, the one it does at every start: true when it lost a picture that its data names. */
+    mediaLost() {
+        if (!this.dataInput()?.value.includes(this.HELD)) {
+            return false;
+        }
+        try {
+            mainGenHandler.getGenInput({}, {});
+            return false;
+        }
+        catch (e) {
+            return `${e?.message}`.includes('Reselect browser-local');
+        }
+    }
+
+    /** Every Generate, whatever button starts it, first makes sure that VideoStages has its pictures, and puts lost ones back. Owner 2026-12-24 about
+     * "Reselect browser-local VideoStages media" after a restart: "now THAT is unacceptable". goodMedia is only what the panel believes: old data that
+     * came back while a picture was being put in had the same file name and counted as there. */
+    guardGenerate() {
+        if (typeof mainGenHandler == 'undefined' || typeof mainGenHandler?.doGenerate != 'function') {
+            setTimeout(() => this.guardGenerate(), 250);
+            return;
+        }
+        let start = mainGenHandler.doGenerate, panel = this;
+        mainGenHandler.doGenerate = function(...args) {
+            if (args[0]?.videostages === null || !panel.mediaLost()) {
+                return start.apply(this, args);
+            }
+            panel.refillLost().then(() => start.apply(this, args)).catch(e => panel.fail(`MoviePanel: nothing started: ${e.message}`));
+        };
+    }
+
+    /** Puts the pictures back until VideoStages' own test passes; after 8 tries its message comes up as before. */
+    async refillLost() {
+        for (let i = 0; i < 8 && this.mediaLost(); i++) {
+            if (i) {
+                await new Promise(r => setTimeout(r, 500));
+            }
+            await this.filling;
+            this.goodMedia.clear();
+            // a file that could not be read is tried and named once, not 8 times
+            this.fillTries = i ? Object.fromEntries(Object.entries(this.fillTries).filter(([, n]) => n >= 6)) : {};
+            this.picturesSeen = null;
+            await this.picturesReady();
+        }
+    }
+
     /** Runs fillPictures, one at a time. Not in the first 3 s: for 2 s after a reload VideoStages puts its own saved data back over every change. */
     picturesReady() {
         return this.filling ??= (async () => {
@@ -3323,6 +3369,7 @@ class VSPanelUI {
         });
         document.addEventListener('keydown', e => this.onKey(e), true);
         setInterval(() => this.watchComfy(), 1000);
+        this.guardGenerate();
         let watch = () => {
             let data = this.dataInput(), promptBox = this.promptInput();
             if (!data || !promptBox) {
