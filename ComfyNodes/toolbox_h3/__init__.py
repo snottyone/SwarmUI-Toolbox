@@ -10,7 +10,7 @@ import comfy.utils
 import torch
 from server import BinaryEventTypes, PromptServer
 
-from . import film, timeline
+from . import film, store, timeline
 
 FINISHED_VIDEO = 12346  # SwarmUI: a "progress" of this size says that a finished video comes next
 MP4 = 5                 # SwarmUI's number for the format
@@ -23,6 +23,113 @@ def streams(latent):
     if len(parts) != 2 or parts[0].ndim != 5 or parts[1].ndim != 4:
         raise ValueError("Toolbox H3: this is not a MiniMax H3 latent with picture and sound")
     return parts
+
+
+def film_sound(clips, places, total, audio_vae):
+    """The film's sound [channels, samples] from the clips' latents."""
+    rate = getattr(audio_vae, "audio_sample_rate_output", getattr(audio_vae, "audio_sample_rate", timeline.RATE))
+    if rate != timeline.RATE:
+        raise ValueError(f"Toolbox H3: the audio VAE makes {rate} samples per second, H3's makes {timeline.RATE}")
+    sound = None
+    for clip, place in zip(clips, places):
+        wave = audio_vae.decode(clip["audio"]).movedim(-1, 1)[0].float().cpu()
+        if sound is None:
+            sound = torch.zeros(wave.shape[0], timeline.sample_at(total))
+        timeline.add_sound(sound, wave, place)
+    # ComfyUI turns loud sound down by this rule, but clip by clip. One factor for the whole film keeps the clips' levels together.
+    return sound / max(1.0, float(sound.std()) * 5)
+
+
+def make_video(clips, vae, audio_vae, crf, seen=None):
+    """The mp4 of these clips as bytes. seen(i, images) gets every clip's frames."""
+    places, total = timeline.plan(clips)
+    sound = film_sound(clips, places, total, audio_vae)
+
+    def load(i):
+        images = vae.decode(clips[i]["video"])
+        images = images.reshape(-1, *images.shape[-3:])
+        if images.shape[0] != clips[i]["frames"]:
+            raise ValueError(f"Toolbox H3: clip {i + 1} came out with {images.shape[0]} frames instead of {clips[i]['frames']}")
+        if seen:
+            seen(i, images)
+        return images
+
+    progress = comfy.utils.ProgressBar(total)
+
+    def step():
+        comfy.model_management.throw_exception_if_processing_interrupted()
+        progress.update(1)
+
+    return film.encode(timeline.pictures(places, load), sound, crf, step)
+
+
+def send_video(data):
+    """Hands a finished video to SwarmUI, the way SwarmUI's own nodes do."""
+    server = PromptServer.instance
+    server.send_sync("progress", {"value": FINISHED_VIDEO, "max": FINISHED_VIDEO}, sid=server.client_id)
+    server.send_sync(BinaryEventTypes.PREVIEW_IMAGE, struct.pack(">I", MP4) + data, sid=server.client_id)
+
+
+class ToolboxH3Begin:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"folder": ("STRING", {"default": ""})}}
+
+    CATEGORY = "Toolbox/H3"
+    RETURN_TYPES = ()
+    FUNCTION = "begin"
+    OUTPUT_NODE = True  # ComfyUI runs those first, before it loads a model: the time under the clip is the whole time
+    DESCRIPTION = "Notes in the clip's folder that its run has started."
+
+    def begin(self, folder):
+        store.begin(folder)
+        return {}
+
+
+class ToolboxH3Load:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"folder": ("STRING", {"default": ""})}}
+
+    CATEGORY = "Toolbox/H3"
+    RETURN_TYPES = ("LATENT",)
+    FUNCTION = "load"
+    DESCRIPTION = "A clip kept by 'Toolbox H3: keep a clip'."
+
+    def load(self, folder):
+        return ({"samples": comfy.nested_tensor.NestedTensor(store.load(folder))},)
+
+
+class ToolboxH3Keep:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "latent": ("LATENT",),
+            "vae": ("VAE",),
+            "audio_vae": ("VAE",),
+            "folder": ("STRING", {"default": ""}),
+            "crf": ("INT", {"default": 19, "min": 0, "max": 40}),
+        }}
+
+    CATEGORY = "Toolbox/H3"
+    RETURN_TYPES = ()
+    FUNCTION = "keep"
+    OUTPUT_NODE = True
+    DESCRIPTION = "Keeps a finished clip in its folder (exactly as H3 made it, for the film and for clips that continue it, and as a video to look at) and shows it in SwarmUI."
+
+    def keep(self, latent, vae, audio_vae, folder, crf):
+        video, audio = streams(latent)
+        store.save(folder, video, audio)  # first: if the video fails, the clip is not lost
+        clip = {"video": video, "audio": audio, "frames": timeline.frames_of(video.shape[2]), "join": "cut", "overlap": 0}
+        still = []
+
+        def seen(i, images):
+            still.append((images[images.shape[0] // 2, ..., :3].clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy())
+
+        data = make_video([clip], vae, audio_vae, crf, seen)
+        store.save_video(folder, data, still[0])
+        send_video(data)
+        return {}
 
 
 class ToolboxH3Continue:
@@ -99,36 +206,7 @@ class ToolboxH3Film:
     DESCRIPTION = "Joins the clips and hands the film to SwarmUI, which saves it like every other video."
 
     def film(self, clips, vae, audio_vae, crf):
-        places, total = timeline.plan(clips)
-        rate = getattr(audio_vae, "audio_sample_rate_output", getattr(audio_vae, "audio_sample_rate", timeline.RATE))
-        if rate != timeline.RATE:
-            raise ValueError(f"Toolbox H3: the audio VAE makes {rate} samples per second, H3's makes {timeline.RATE}")
-        sound = None
-        for clip, place in zip(clips, places):
-            wave = audio_vae.decode(clip["audio"]).movedim(-1, 1)[0].float().cpu()
-            if sound is None:
-                sound = torch.zeros(wave.shape[0], timeline.sample_at(total))
-            timeline.add_sound(sound, wave, place)
-        # ComfyUI turns loud sound down by this rule, but clip by clip. One factor for the whole film keeps the clips' levels together.
-        sound /= max(1.0, float(sound.std()) * 5)
-
-        def load(i):
-            images = vae.decode(clips[i]["video"])
-            images = images.reshape(-1, *images.shape[-3:])
-            if images.shape[0] != clips[i]["frames"]:
-                raise ValueError(f"Toolbox H3: clip {i + 1} came out with {images.shape[0]} frames instead of {clips[i]['frames']}")
-            return images
-
-        progress = comfy.utils.ProgressBar(total)
-
-        def step():
-            comfy.model_management.throw_exception_if_processing_interrupted()
-            progress.update(1)
-
-        data = film.encode(timeline.pictures(places, load), sound, crf, step)
-        server = PromptServer.instance
-        server.send_sync("progress", {"value": FINISHED_VIDEO, "max": FINISHED_VIDEO}, sid=server.client_id)
-        server.send_sync(BinaryEventTypes.PREVIEW_IMAGE, struct.pack(">I", MP4) + data, sid=server.client_id)
+        send_video(make_video(clips, vae, audio_vae, crf))
         return {}
 
     @classmethod
@@ -136,8 +214,12 @@ class ToolboxH3Film:
         return time.time()  # the film goes straight to SwarmUI: skipped as "nothing changed", a second run would bring no film
 
 
-NODE_CLASS_MAPPINGS = {"ToolboxH3Continue": ToolboxH3Continue, "ToolboxH3Clip": ToolboxH3Clip, "ToolboxH3Film": ToolboxH3Film}
+NODE_CLASS_MAPPINGS = {"ToolboxH3Begin": ToolboxH3Begin, "ToolboxH3Load": ToolboxH3Load, "ToolboxH3Keep": ToolboxH3Keep,
+                       "ToolboxH3Continue": ToolboxH3Continue, "ToolboxH3Clip": ToolboxH3Clip, "ToolboxH3Film": ToolboxH3Film}
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "ToolboxH3Begin": "Toolbox H3: begin a clip",
+    "ToolboxH3Load": "Toolbox H3: load a kept clip",
+    "ToolboxH3Keep": "Toolbox H3: keep a clip",
     "ToolboxH3Continue": "Toolbox H3: continue a clip",
     "ToolboxH3Clip": "Toolbox H3: add a clip",
     "ToolboxH3Film": "Toolbox H3: film"

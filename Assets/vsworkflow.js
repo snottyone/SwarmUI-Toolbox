@@ -25,7 +25,7 @@ class VSWorkflow {
     /** Reads the project's clips. Returns {clips, problems}: problems = everything the workflow cannot do, one line each.
      * text(i) = clip i's prompt; picture(ref) = the reference's path among the project pictures. own = for the Toolbox's own nodes: these
      * have crossfades too. */
-    static collect(doc, parts, seed, text, picture, own = false) {
+    static collect(doc, parts, seed, text, picture, own = false, only = null) {
         let problems = [], clips = [], stageId = 0;
         if ((doc.audioTracks || []).length) {
             problems.push('The project has its own audio tracks.');
@@ -40,6 +40,11 @@ class VSWorkflow {
             let stages = clip.stages || [];
             stageId += stages.length;
             if (clip.skipped) {
+                return;
+            }
+            if (only !== null && i != only) {
+                previous = clip; // only its join counts
+                previousIndex = i;
                 return;
             }
             let active = stages.map((s, si) => ({ s, si })).filter(x => !x.s.skipped);
@@ -149,10 +154,10 @@ class VSWorkflow {
         vsa: { start_percent: 0, end_percent: 1, extra_tokens: 0, selection: 'vsa', 'selection.keep_percent': 10 }
     };
 
-    /** Frames of the whole clip, the ones taken over from the clip before included. */
+    /** Frames of the whole clip, the ones taken over from the clip before included. A kept clip knows its own length. */
     static clipFrames(clips, k) {
         let first = k == 0 || !clips[k].lock;
-        return VSWorkflow.newFrames(clips[k].seconds, first) + (first ? 0 : clips[k].lock);
+        return clips[k].length ?? VSWorkflow.newFrames(clips[k].seconds, first) + (first ? 0 : clips[k].lock);
     }
 
     /** Joins that do not fit their clips. The film node refuses them too, but only after all the clips are made. */
@@ -186,7 +191,8 @@ class VSWorkflow {
 
     /** The film as ComfyUI runs it (its API form), with ComfyUI's and Swarm's own nodes and the Toolbox's three (ComfyNodes/toolbox_h3):
      * every clip, each 'continue' locked to the end of the one before, then the film. Swarm runs it itself, so progress, moving preview,
-     * Interrupt, saving and the Star are Swarm's. o = as for build(). */
+     * Interrupt, saving and the Star are Swarm's. o = as for build(). With o.folder only one clip is made and kept in that folder; o.from = the
+     * folder of the kept clip that it goes on from. */
     static film(o) {
         let nodes = {}, made = {}, id = 100; // Swarm takes 1-99 (but 9) and 50000+ for intermediate results
         let add = (type, inputs) => {
@@ -197,7 +203,10 @@ class VSWorkflow {
         let clip = add('CLIPLoader', { clip_name: o.files.clip, type: 'minimax', device: 'default' });
         let vae = add('VAELoader', { vae_name: o.files.vae });
         let audioVae = add('VAELoader', { vae_name: o.files.audioVae });
-        let before = null, list = null;
+        let before = o.from ? add('ToolboxH3Load', { folder: o.from }) : null, list = null;
+        if (o.folder) {
+            add('ToolboxH3Begin', { folder: o.folder });
+        }
         o.clips.forEach((c, k) => {
             let model = once('UNETLoader', { unet_name: c.model, weight_dtype: 'default' });
             model = once('MiniMaxH3SigmaShift', { model, shift_video: o.shift, shift_audio: 3 });
@@ -226,7 +235,7 @@ class VSWorkflow {
             if (first && c.pictures.length > 1) {
                 positive = add('SwarmMiniMaxH3AddKeyframes', { vae, latent, conditioning: positive, first_frame: first });
             }
-            if (k && c.lock) {
+            if (before && c.lock) {
                 latent = add('ToolboxH3Continue', { latent, previous: before, frames: c.lock });
             }
             before = add('SwarmKSampler', {
@@ -235,7 +244,31 @@ class VSWorkflow {
                 start_at_step: 0, end_at_step: 10000, var_seed: 0, var_seed_strength: 0, sigma_max: -1, sigma_min: -1, rho: 7,
                 add_noise: 'enable', return_with_leftover_noise: 'disable', previews: 'animate', tile_sample: false, tile_size: 1024
             });
-            list = add('ToolboxH3Clip', { latent: before, join: c.join, overlap: c.fade || c.lock, ...(list ? { before: list } : {}) });
+            if (!o.folder) {
+                list = add('ToolboxH3Clip', { latent: before, join: c.join, overlap: c.fade || c.lock, ...(list ? { before: list } : {}) });
+            }
+        });
+        if (o.folder) {
+            nodes['9'] = { class_type: 'ToolboxH3Keep', inputs: { latent: before, vae, audio_vae: audioVae, folder: o.folder, crf: 19 } };
+            return nodes;
+        }
+        nodes['9'] = { class_type: 'ToolboxH3Film', inputs: { clips: list, vae, audio_vae: audioVae, crf: 19 } };
+        return nodes;
+    }
+
+    /** The film from kept clips: nothing is made anew. o = {clips, folders, files}. */
+    static keptFilm(o) {
+        let nodes = {}, id = 100;
+        let add = (type, inputs) => {
+            nodes[++id] = { class_type: type, inputs };
+            return [`${id}`, 0];
+        };
+        let vae = add('VAELoader', { vae_name: o.files.vae });
+        let audioVae = add('VAELoader', { vae_name: o.files.audioVae });
+        let list = null;
+        o.clips.forEach((c, k) => {
+            let latent = add('ToolboxH3Load', { folder: o.folders[k] });
+            list = add('ToolboxH3Clip', { latent, join: c.join, overlap: c.fade || c.lock, ...(list ? { before: list } : {}) });
         });
         nodes['9'] = { class_type: 'ToolboxH3Film', inputs: { clips: list, vae, audio_vae: audioVae, crf: 19 } };
         return nodes;

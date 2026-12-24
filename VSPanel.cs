@@ -27,6 +27,7 @@ public static class VSPanel
         API.RegisterAPICall(VSPanelImage, false, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelThumb, false, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelMedia, false, Toolbox.PermUse);
+        VSPanelClips.Register();
     }
 
     /// <summary>Video and sound files the panel takes by path (owner 2026-12-22: "Yes, by path").</summary>

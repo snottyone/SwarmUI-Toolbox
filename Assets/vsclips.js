@@ -1,0 +1,803 @@
+/**
+ * MoviePanel: single clips, kept in versions (owner 2026-12-24: "redoing clips is the way forward, given the things that can go wrong without it
+ * being user's 'fault'"). Every clip is made by a run of its own (VSWorkflow.film with a folder) and kept on this Swarm's PC by VSPanelClips.cs
+ * with its prompt and settings; the film is joined from the kept clips. More methods of VSPanelUI, loaded after vspanel.js.
+ *
+ * proj.film          the film's own name = its folder
+ * proj.takes[clipId] {key: the clip's folder, pick: 'v002' = goes into the film, view: what the fields show, drafts: [{id, snap}]}
+ *                    view = a version ('v002') or a draft's id. A draft is a [next]: a prompt and settings not made yet.
+ * proj.run           the clip being made: {clip, key, version, folder}
+ * proj.line          what waits for it: {clip, take} or {film: true}
+ *
+ * The fields always show the clip's 'view'. A version never changes: as soon as the fields differ from it, they are a new draft.
+ */
+Object.assign(VSPanelUI.prototype, {
+
+    // ---------- what there is ----------
+
+    newKey(kind) {
+        return `${kind}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e9).toString(36)}`;
+    },
+
+    takesOf(clipId) {
+        this.proj.takes = this.proj.takes || {};
+        let t = this.proj.takes[clipId];
+        if (!t) {
+            let id = this.newKey('n');
+            t = this.proj.takes[clipId] = { key: this.newKey('c'), pick: null, view: id, drafts: [{ id, snap: null }] };
+        }
+        return t;
+    },
+
+    isVersion(take) {
+        return /^v\d+$/.test(take || '');
+    },
+
+    /** The kept versions of a clip, oldest first; null = the list is not read yet. */
+    versionsOf(clipId) {
+        if (!this.proj.film) {
+            return [];
+        }
+        return this.versionsFilm == this.proj.film ? this.versions[this.takesOf(clipId).key] || [] : null;
+    },
+
+    version(clipId, name) {
+        return this.versionsOf(clipId)?.find(v => v.version == name);
+    },
+
+    /** The version that goes into the film, if it is there and finished. */
+    picked(clipId) {
+        let v = this.version(clipId, this.takesOf(clipId).pick);
+        return v?.done && v.info ? v : null;
+    },
+
+    shortName(take) {
+        return this.isVersion(take) ? `v${parseInt(take.substring(1))}` : 'next';
+    },
+
+    async loadVersions() {
+        let film = this.proj.film;
+        if (!film) {
+            return;
+        }
+        let d = await this.request('VSPanelClipList', { film });
+        if (film != this.proj.film) {
+            return; // another project was opened meanwhile
+        }
+        let news = JSON.stringify(d.clips) != JSON.stringify(this.versions) || this.versionsFilm != film;
+        this.versions = d.clips;
+        this.versionsFilm = film;
+        let bad = Object.values(d.clips).flat().filter(v => v.error).map(v => v.error);
+        if (bad.length && this.versionsBad != bad.join('\n')) {
+            this.versionsBad = bad.join('\n');
+            this.fail(`MoviePanel: kept clips that cannot be used:\n${this.versionsBad}`);
+        }
+        return news;
+    },
+
+    // ---------- a clip's prompt and settings as one piece ----------
+
+    /** What is on screen for clip i. The joins are not in it, they belong to the project. */
+    snapOf(i, doc) {
+        let clip = JSON.parse(JSON.stringify(doc.clips[i])), problems = this.saveProblems;
+        this.stripClip(clip, i);
+        this.saveProblems = problems;
+        for (let key of ['id', 'hue', 'skipped', 'boundaryOut', 'boundaryOutOverlap', 'boundaryOutCarryAudio']) {
+            delete clip[key];
+        }
+        let fields = this.proj.fields[doc.clips[i].id];
+        return { clip, fields: fields ? JSON.parse(JSON.stringify(fields)) : null, text: this.workflowText(i, doc) || '', start: i == 0 && this.startsWithPicture() };
+    },
+
+    /** Two pieces with the same print are the same to the owner: order, ids and "not there / off / empty" do not count. */
+    printOf(snap) {
+        let plain = v => {
+            if (Array.isArray(v)) {
+                return v.length ? v.map(x => plain(x) ?? null) : undefined;
+            }
+            if (v && typeof v == 'object') {
+                let keys = Object.keys(v).filter(k => !['id', 'data'].includes(k)).sort().map(k => [k, plain(v[k])]).filter(([, x]) => x !== undefined);
+                return keys.length ? keys : undefined;
+            }
+            return v === null || v === undefined || v === false || v === '' ? undefined : `${v}`;
+        };
+        return JSON.stringify(plain(snap)) ?? '';
+    },
+
+    /** The stored piece of a take that the fields do not show. */
+    storedSnap(clipId, take) {
+        return this.isVersion(take) ? this.version(clipId, take)?.info?.snap : this.takesOf(clipId).drafts.find(d => d.id == take)?.snap;
+    },
+
+    snapOfTake(i, take, doc) {
+        let id = doc.clips[i].id;
+        return take == this.takesOf(id).view ? this.snapOf(i, doc) : this.storedSnap(id, take);
+    },
+
+    /** Fields that no longer show the version they are said to show are a draft of their own: nothing is ever written over. */
+    syncTakes(doc) {
+        if (!this.keepReady) {
+            return; // the page is still loading: older data can be in the fields
+        }
+        let changed = false;
+        doc.clips.forEach((clip, i) => {
+            let t = this.takesOf(clip.id);
+            if (!this.isVersion(t.view) || !this.versionsOf(clip.id)) {
+                return;
+            }
+            let stored = this.storedSnap(clip.id, t.view);
+            if (stored && this.printOf(stored) == this.printOf(this.snapOf(i, doc))) {
+                return;
+            }
+            let id = this.newKey('n');
+            t.drafts.push({ id, snap: null });
+            t.view = id;
+            changed = true;
+        });
+        if (changed) {
+            this.markDirty();
+        }
+    },
+
+    /** Shows a take of a clip in the fields. What was there stays: a version is kept anyway, a draft is put aside in the row. */
+    async showTake(clipId, take) {
+        await (this.showing = (this.showing || Promise.resolve()).then(() => this.showTakeNow(clipId, take)).catch(e => this.fail(`MoviePanel: ${e.message}`)));
+    },
+
+    async showTakeNow(clipId, take) {
+        let t = this.takesOf(clipId), proj = this.proj;
+        this.syncTakes(this.readDoc());
+        let snap = this.storedSnap(clipId, take);
+        if (t.view == take || !snap) {
+            return;
+        }
+        snap = JSON.parse(JSON.stringify(snap));
+        // the pictures it was made with belong to the project again, else the clip could not name them
+        for (let path of [...(snap.clip.references || []), ...(snap.clip.keyframes || [])].map(x => x.vspPicture).filter(p => p)) {
+            if (!this.proj.pictures.some(p => this.baseName(p) == this.baseName(path))) {
+                this.proj.pictures.push(path);
+            }
+        }
+        let problems = [];
+        await this.fillFiles({ clips: [snap.clip] }, problems);
+        let doc = this.readDoc(), i = doc.clips.findIndex(c => c.id == clipId);
+        if (proj !== this.proj || i < 0) {
+            return;
+        }
+        this.syncTakes(doc); // changed while the pictures were read
+        let old = t.drafts.find(d => d.id == t.view);
+        if (old) {
+            old.snap = this.snapOf(i, doc);
+        }
+        let now = doc.clips[i];
+        doc.clips[i] = Object.assign(snap.clip, { id: now.id });
+        for (let key of ['hue', 'skipped', 'boundaryOut', 'boundaryOutOverlap', 'boundaryOutCarryAudio']) {
+            if (now[key] !== undefined) {
+                doc.clips[i][key] = now[key];
+            }
+        }
+        if (snap.fields) {
+            this.proj.fields[clipId] = snap.fields;
+        }
+        else {
+            delete this.proj.fields[clipId];
+        }
+        if (i == 0) {
+            this.proj.startPicture = snap.start;
+        }
+        t.view = take;
+        this.writeDoc(doc);
+        let f = snap.fields;
+        this.setClipBody(i, f && f.template != this.RAW && this.renderClip(f).trim() == snap.text ? this.renderClip(f, this.isContinued(i, doc)) : snap.text);
+        this.markDirty();
+        if (problems.length) {
+            this.fail(`MoviePanel, Clip ${i} ${this.shortName(take)}:\n` + problems.join('\n'));
+        }
+    },
+
+    /** "Same for all clips": a clip that shows a version but has a [next] put aside gets the setting there. True = done, its fields stay. */
+    shareIntoDraft(clipId, stage, si, only) {
+        let t = this.takesOf(clipId), draft = t.drafts[t.drafts.length - 1];
+        if (!this.isVersion(t.view) || !draft?.snap) {
+            return false;
+        }
+        this.copyShared(stage, draft.snap.clip.stages?.[si], only);
+        return true;
+    },
+
+    // ---------- state ----------
+
+    /** The clips that are in the film: up to the first skipped one. */
+    filmClips(doc) {
+        let end = doc.clips.findIndex(c => c.skipped);
+        return end < 0 ? doc.clips : doc.clips.slice(0, end);
+    },
+
+    /** How clip i begins: {join, lock, fade}. */
+    joinOf(i, doc) {
+        let before = i > 0 ? doc.clips[i - 1] : null, join = before ? before.boundaryOut || 'cut' : 'cut';
+        return {
+            join, lock: join == 'continue' ? VSWorkflow.lockFrames(Number(before.boundaryOutOverlap ?? 39)) : 0,
+            fade: join == 'crossfade' ? Math.round(Number(before.boundaryOutOverlap ?? 0)) : 0
+        };
+    },
+
+    isRunning(clipId) {
+        return this.proj.run?.clip == clipId;
+    },
+
+    isWaiting(clipId) {
+        return (this.proj.line || []).some(e => e.clip == clipId);
+    },
+
+    /** Why the picked version of clip i no longer fits what comes before it, or null. A 'continue' is made from one certain version of the clip before. */
+    outdated(i, doc) {
+        let v = this.picked(doc.clips[i].id);
+        if (!v) {
+            return null;
+        }
+        let { join, lock } = this.joinOf(i, doc), from = v.info.from;
+        if (join != 'continue') {
+            return from ? `was made to continue Clip ${i - 1}, now the join is a ${join}` : null;
+        }
+        if (!from) {
+            return `was not made to continue Clip ${i - 1}`;
+        }
+        let before = doc.clips[i - 1], t = this.takesOf(before.id);
+        if (from.key != t.key || from.version != t.pick) {
+            return from.key == t.key ? `continues ${this.shortName(from.version)} of Clip ${i - 1}, not ${t.pick ? this.shortName(t.pick) : 'a finished version'}` : 'continues another clip';
+        }
+        if (from.lock != lock) {
+            return `was made with ${from.lock} overlapping frames, now it is ${lock}`;
+        }
+        return this.outdated(i - 1, doc) ? `Clip ${i - 1} is outdated` : null;
+    },
+
+    clipState(i, doc) {
+        let id = doc.clips[i].id, run = this.proj.run, waiting = this.isWaiting(id) ? ' · waiting' : '';
+        if (run?.clip == id) {
+            return `<span class="vsp-running">${this.version(id, run.version)?.started ? 'running' : 'starting'} ${this.shortName(run.version)}…</span>${waiting}`;
+        }
+        if (this.versionsOf(id) === null) {
+            return '…';
+        }
+        let why = this.outdated(i, doc);
+        return (why ? `<span class="vsp-old" title="${this.esc(why)}">⚠ outdated</span>` : this.picked(id) ? 'ready' : 'not made yet') + (waiting && `<span class="vsp-running">${waiting}</span>`);
+    },
+
+    // ---------- drawing ----------
+
+    /** The lower part of a clip's card in the left column. */
+    cardVersion(clip, i, doc) {
+        let v = this.picked(clip.id), done = (this.versionsOf(clip.id) || []).filter(x => x.done);
+        return `<div class="vsp-cardv">${v?.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="">` : ''}<div>${v ? `<div>${this.shortName(v.version)} · ${done.length} kept</div>` : ''}<div>${this.clipState(i, doc)}</div></div>`
+            + `<button class="vsp-btn small" data-redo="${i}" title="${v ? 'Makes one more version from what this clip\'s fields show' : 'Makes this clip'}">${v ? 'Redo' : 'Make'}</button></div>`;
+    },
+
+    /** The row of versions above the prompt. */
+    takesRow(clip, i, doc) {
+        let t = this.takesOf(clip.id), versions = this.versionsOf(clip.id);
+        if (versions === null) {
+            return `<div class="vsp-hint">reading the kept versions…</div>`;
+        }
+        let run = this.isRunning(clip.id) ? this.proj.run : null;
+        let chips = versions.map(v => {
+            let running = run?.version == v.version, pick = t.pick == v.version && v.done;
+            let under = running ? 'running…' : v.done ? (v.minutes === undefined ? '' : `${v.minutes} min`) : 'stopped';
+            return `<div class="vsp-take${t.view == v.version ? ' on' : ''}${running ? ' runs' : ''}" data-take="${v.version}" title="${v.done ? 'Shows its prompt and settings and plays it' : 'Shows its prompt and settings'}">`
+                + (v.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="">` : '<div class="noimg"></div>') + `<div>${this.shortName(v.version)}${pick ? ' ✓' : ''}</div><small>${under}</small></div>`;
+        });
+        if (versions.length || t.drafts.length > 1) {
+            chips.push(...t.drafts.map((d, n) => `<div class="vsp-take next${t.view == d.id ? ' on' : ''}" data-take="${d.id}" title="Prepared, not made yet"><span class="vsp-x" data-deldraft="${d.id}" title="Throw this one away">✕</span>`
+                + `<div class="noimg"></div><div>next${n ? ` ${n + 1}` : ''}</div><small>not made</small></div>`));
+        }
+        let why = this.outdated(i, doc), pencil = run && t.view == run.version;
+        return (chips.length ? `<div class="vsp-takes">${chips.join('')}</div>` : '')
+            + (why ? `<div class="vsp-warn">⚠ ${this.shortName(t.pick)} is outdated: ${this.esc(why)}.</div>` : '')
+            + `<div class="vsp-takeact"><button class="vsp-btn em" data-redo="${i}">${versions.some(v => v.done) ? 'Redo this clip' : 'Make this clip'}</button>`
+            + (pencil ? `<button class="vsp-btn" data-pencil="1" title="Prepare the next prompt while this one is running">✎</button><span class="vsp-soft">${this.shortName(run.version)} is running, its fields are locked</span>` : '')
+            + (run && !pencil && !this.isVersion(t.view) ? `<span class="vsp-amber">✎ next prompt, ${this.shortName(run.version)} is running</span>` : '') + `</div>`;
+    },
+
+    /** Locks the fields of the running version, amber frame around a [next] that is written meanwhile. */
+    markFields(doc) {
+        let clip = doc.clips[this.sel], run = clip && this.isRunning(clip.id) ? this.proj.run : null;
+        let view = clip && this.takesOf(clip.id).view;
+        this.locked = !!run && view == run.version;
+        this.root.querySelectorAll('.vsp-own').forEach(box => {
+            box.classList.toggle('locked', this.locked);
+            box.classList.toggle('amber', !!run && !this.isVersion(view));
+            if (this.locked) {
+                box.querySelectorAll('input, select, button').forEach(x => x.disabled = true);
+                box.querySelectorAll('textarea').forEach(x => x.readOnly = true); // its text can still be copied
+            }
+        });
+    },
+
+    // ---------- making ----------
+
+    /** Clip i from a take, or what its fields show. Waits in line while another one is made. */
+    async redo(i) {
+        try {
+            if (!await this.versionsReady()) {
+                return;
+            }
+            let doc = this.readDoc(), clip = doc.clips[i];
+            this.syncTakes(doc);
+            if (clip.skipped) {
+                this.fail(`MoviePanel: Clip ${i} is skipped, it is not made.`);
+                return;
+            }
+            if (this.joinOf(i, doc).join == 'continue') {
+                let before = doc.clips[i - 1];
+                if (!this.picked(before.id) && !this.isRunning(before.id) && !this.isWaiting(before.id)) {
+                    this.fail(`MoviePanel: Clip ${i} continues Clip ${i - 1}, and that has no finished version yet. Make Clip ${i - 1} first, or press "Make missing clips".`);
+                    return;
+                }
+            }
+            this.queue([{ clip: clip.id, take: this.takesOf(clip.id).view }]);
+        }
+        catch (e) {
+            this.fail(`MoviePanel: nothing started: ${e.message}`);
+        }
+    },
+
+    /** Everything that is missing or outdated, in the film's order; film = then the film from the picked versions. */
+    async makeMissing(film) {
+        try {
+            if (!await this.versionsReady()) {
+                return;
+            }
+            let doc = this.readDoc(), clips = this.filmClips(doc), anew = new Set(), entries = [];
+            this.syncTakes(doc);
+            clips.forEach((clip, i) => {
+                let t = this.takesOf(clip.id), picked = this.picked(clip.id);
+                if (this.isRunning(clip.id) || this.isWaiting(clip.id)) {
+                    anew.add(i);
+                    // it goes on from a clip that comes again after it: once more
+                    if (!(this.joinOf(i, doc).join == 'continue' && entries.some(e => e.clip == clips[i - 1].id))) {
+                        return;
+                    }
+                }
+                else if (picked && !this.outdated(i, doc) && !(this.joinOf(i, doc).join == 'continue' && anew.has(i - 1))) {
+                    return;
+                }
+                anew.add(i);
+                // a prepared [next] in the fields, else the picked version once more
+                entries.push({ clip: clip.id, take: picked && this.isVersion(t.view) ? t.pick : t.view });
+            });
+            if (film) {
+                if (!clips.length) {
+                    this.fail('MoviePanel: there is no clip to make a film from.');
+                    return;
+                }
+                entries.push({ film: true });
+            }
+            if (!entries.length) {
+                this.fail(anew.size ? 'MoviePanel: the missing clips are already being made.' : 'MoviePanel: no clip is missing or outdated.');
+                return;
+            }
+            this.queue(entries);
+        }
+        catch (e) {
+            this.fail(`MoviePanel: nothing started: ${e.message}`);
+        }
+    },
+
+    async versionsReady() {
+        if (!this.keepReady) {
+            this.fail('MoviePanel: the page is still loading, try again in a moment.');
+            return false;
+        }
+        await this.showing;
+        await this.loadVersions();
+        return true;
+    },
+
+    queue(entries) {
+        this.proj.line = [...(this.proj.line || []), ...entries];
+        this.saveProj();
+        this.close();
+        this.startNext();
+    },
+
+    /** Starts what is first in line, when nothing is being made. */
+    async startNext() {
+        let proj = this.proj;
+        if (this.starting || proj.run || !proj.line?.length) {
+            return;
+        }
+        this.starting = true;
+        try {
+            let entry = proj.line[0];
+            let started = entry.film ? await this.startFilm() : await this.startClip(entry);
+            if (started) {
+                proj.line.shift();
+            }
+            else {
+                this.dropLine(proj);
+            }
+        }
+        catch (e) {
+            this.fail(`MoviePanel: nothing started: ${e.message}`);
+            this.dropLine(proj);
+        }
+        finally {
+            this.starting = false;
+        }
+        if (proj === this.proj) {
+            this.saveProj();
+            this.render();
+            this.startNext(); // after a film the next one may go to Swarm at once
+        }
+    },
+
+    /** Something went wrong: nothing after it starts, and that is said. */
+    dropLine(proj, first = 1) {
+        let left = (proj.line || []).slice(first), names = left.map(e => {
+            let i = this.readDoc().clips.findIndex(c => c.id == e.clip);
+            return e.film ? 'the film' : `Clip ${i}`;
+        });
+        proj.line = [];
+        if (left.length) {
+            this.fail(`MoviePanel: not started either, because it was waiting: ${names.join(', ')}.`);
+        }
+    },
+
+    async startClip(entry) {
+        let proj = this.proj, doc = this.readDoc(), i = doc.clips.findIndex(c => c.id == entry.clip);
+        if (i < 0) {
+            this.fail('MoviePanel: a clip that was waiting has been deleted.');
+            return false;
+        }
+        this.syncTakes(doc);
+        let t = this.takesOf(entry.clip);
+        // a version that was typed over since: the fields are its [next] now, the version itself is still there
+        let snap = this.snapOfTake(i, entry.take, doc);
+        if (!snap) {
+            this.fail(`MoviePanel: Clip ${i}: what was waiting is no longer there.`);
+            return false;
+        }
+        let { join, lock } = this.joinOf(i, doc), from = null, before = null;
+        if (join == 'continue') {
+            before = this.picked(doc.clips[i - 1].id);
+            if (!before) {
+                this.fail(`MoviePanel: Clip ${i} continues Clip ${i - 1}, and that has no finished version.`);
+                return false;
+            }
+            from = { key: this.takesOf(doc.clips[i - 1].id).key, version: before.version, lock };
+        }
+        let parts = await this.workflowParts(true, { index: i, snap });
+        if (!parts) {
+            return false;
+        }
+        let { clips: [c], files, negative, size, shift } = parts;
+        c.lock = lock;
+        c.length = VSWorkflow.newFrames(c.seconds, !lock) + lock;
+        c.start = !!snap.start && c.pictures.length > 0;
+        if (before) {
+            let b = before.info;
+            if (b.width != size.width || b.height != size.height) {
+                this.fail(`MoviePanel: Clip ${i - 1} was made in ${b.width} × ${b.height}, the project is ${size.width} × ${size.height} now. Clip ${i} cannot continue it: redo Clip ${i - 1} first.`);
+                return false;
+            }
+            if (b.made.length < lock) {
+                this.fail(`MoviePanel: Clip ${i - 1} is shorter than the ${lock} frames that Clip ${i} takes over.`);
+                return false;
+            }
+        }
+        // a redo is a new try: never the seed of a version that is there, also when Swarm's seed is a fixed one
+        let used = new Set((this.versionsOf(entry.clip) || []).map(v => v.info?.made?.seed));
+        while (used.has(c.seed)) {
+            c.seed = Math.floor(Math.random() * 2147483647);
+        }
+        let pictures = await this.picturesToComfy([c]);
+        if (!proj.film) {
+            proj.film = this.newKey('f');
+            this.versions = {};
+            this.versionsFilm = proj.film;
+        }
+        let info = { snap, made: c, width: size.width, height: size.height, shift, negative, files, from };
+        let d = await this.request('VSPanelClipNew', { film: proj.film, clip: t.key, data: JSON.stringify(info) });
+        if (proj !== this.proj) {
+            this.fail(`MoviePanel: Clip ${i} was not started, another project was opened.`);
+            return false;
+        }
+        (this.versions[t.key] = this.versions[t.key] || []).push({ version: d.version, folder: d.folder, started: false, done: false, info });
+        if (t.view == entry.take) {
+            t.view = d.version; // typed over since the button: syncTakes makes that a [next]
+        }
+        t.drafts = t.drafts.filter(x => x.id != entry.take);
+        proj.line.forEach(e => e.take == entry.take && (e.take = d.version)); // the same one asked for twice: once more
+        proj.run = { clip: entry.clip, key: t.key, version: d.version, folder: d.folder };
+        this.quiet = 0;
+        this.markDirty();
+        let workflow = VSWorkflow.film({ clips: [c], files, pictures, width: size.width, height: size.height, shift, negative, folder: d.folder, from: before?.folder });
+        this.toSwarm(workflow, [c], { width: size.width, height: size.height, shift, files, keep: false });
+        return true;
+    },
+
+    /** The film from the picked versions. */
+    async startFilm() {
+        let doc = this.readDoc(), list = this.filmClips(doc), problems = [];
+        let kept = list.map((clip, i) => {
+            let v = this.picked(clip.id), why = this.outdated(i, doc);
+            if (!v || why) {
+                problems.push(`Clip ${i}: ${v ? why : 'no finished version'}`);
+            }
+            return v;
+        });
+        let sizes = new Set(kept.filter(v => v).map(v => `${v.info.width} × ${v.info.height}`));
+        if (sizes.size > 1) {
+            problems.push(`The clips have different sizes: ${kept.map((v, i) => v && `Clip ${i} ${v.info.width} × ${v.info.height}`).filter(x => x).join(', ')}`);
+        }
+        let clips = problems.length ? [] : kept.map((v, i) => Object.assign({}, v.info.made, { index: i }, this.joinOf(i, doc)));
+        problems.push(...VSWorkflow.joinProblems(clips));
+        let files = null;
+        if (!problems.length) {
+            let resolved = VSWorkflow.resolve([], await this.comfyLists(true), true);
+            files = resolved.files;
+            problems.push(...resolved.problems);
+        }
+        if (problems.length) {
+            this.fail('MoviePanel: no film:\n' + problems.join('\n'));
+            return false;
+        }
+        let { width, height, shift } = kept[0].info;
+        this.toSwarm(VSWorkflow.keptFilm({ clips, folders: kept.map(v => v.folder), files }), clips, { width, height, shift, files, keep: true });
+        return true;
+    },
+
+    /** Through Swarm's own Generate, only with the finished workflow in place of the page's settings. keep = Swarm saves the video (the film does,
+     * a single clip is only shown: it is kept in its folder). */
+    toSwarm(workflow, clips, { width, height, shift, files, keep }) {
+        // null = left out: VideoStages checks its data at every start and stops it over a picture it lost ("Reselect browser-local ...")
+        mainGenHandler.doGenerate({ videostages: null }, {}, input => {
+            for (let key of Object.keys(input)) {
+                delete input[key];
+            }
+            // model, seed, size and text are only for Swarm's display, the file's name and its info; ComfyUI gets everything from the workflow.
+            // The model is Clip 0's: the page's own Model field showed one that was not in the film at all (owner 2026-12-24).
+            Object.assign(input, {
+                images: 1, comfyworkflowraw: JSON.stringify(workflow), noloadmodels: true, seed: clips[0].seed, width, height,
+                prompt: clips.map(c => c.text).join('\n\n'), model: clips[0].model.replace(/\\/g, '/').replace(/\.safetensors$/i, ''),
+                extra_metadata: { film_clips: VSWorkflow.filmInfo(clips, shift, files) }, ...(keep ? {} : { donotsave: true })
+            });
+        });
+    },
+
+    // ---------- the running clip ----------
+
+    /** Is the run still somewhere: in ComfyUI's queue (its folder is in the workflow) or in Swarm on its way there? */
+    async runAlive(run) {
+        let answer = await fetch('/ComfyBackendDirect/queue', { cache: 'no-store' });
+        if (!answer.ok) {
+            throw new Error(`ComfyUI's queue did not answer (${answer.status})`);
+        }
+        if ((await answer.text()).includes(JSON.stringify(run.folder).slice(1, -1))) {
+            run.seen = true;
+            return true;
+        }
+        if (run.seen) {
+            return false; // it was in ComfyUI and is gone; what else Swarm is doing does not matter
+        }
+        let { status } = await this.request('GetCurrentStatus', {});
+        return ['waiting_gens', 'loading_models', 'waiting_backends', 'live_gens'].some(k => status[k] > 0);
+    },
+
+    /** Every few seconds while a clip is being made; also after a page reload, or when its project is opened again. */
+    async watchRun() {
+        let proj = this.proj, run = proj.run;
+        if (!run || this.watching || this.starting) {
+            return;
+        }
+        this.watching = true;
+        try {
+            let news = await this.loadVersions();
+            if (proj !== this.proj || run !== proj.run) {
+                return;
+            }
+            let v = this.version(run.clip, run.version);
+            if (v?.done) {
+                await this.runEnded(run, v);
+            }
+            else if (await this.runAlive(run)) {
+                this.quiet = 0;
+                if (news) {
+                    this.render();
+                }
+            }
+            else if (++this.quiet >= 3) { // between Swarm and ComfyUI it can be in neither for a moment
+                await this.runEnded(run, null);
+            }
+            this.watchFailed = null;
+        }
+        catch (e) {
+            if (this.watchFailed != e.message) {
+                this.watchFailed = e.message;
+                this.fail(`MoviePanel: cannot see how the running clip is doing: ${e.message}`);
+            }
+        }
+        finally {
+            this.watching = false;
+        }
+    },
+
+    /** The run is over, v = its finished version or null when it was stopped or failed. A [next] written meanwhile moves into the fields. */
+    async runEnded(run, v) {
+        let proj = this.proj, t = proj.takes?.[run.clip];
+        proj.run = null;
+        if (t) {
+            if (v) {
+                t.pick = v.version;
+            }
+            let next = t.drafts.find(d => d.pencil == run.version);
+            if (next) {
+                delete next.pencil;
+                if (t.view == run.version) {
+                    await this.showTake(run.clip, next.id);
+                }
+            }
+        }
+        if (!v && proj.line?.length) {
+            this.dropLine(proj, 0);
+        }
+        this.markDirty();
+        this.render();
+        this.startNext();
+    },
+
+    /** ✎ beside the running version: the next prompt, starting from this one or going on with the one already begun. */
+    async pencil() {
+        let doc = this.readDoc(), clip = doc.clips[this.sel], t = this.takesOf(clip.id), run = this.proj.run;
+        let next = t.drafts[t.drafts.length - 1];
+        if (!next) {
+            next = { id: this.newKey('n'), snap: this.snapOf(this.sel, doc) };
+            t.drafts.push(next);
+        }
+        next.pencil = run?.version;
+        await this.showTake(clip.id, next.id);
+        this.render(true);
+    },
+
+    // ---------- the row ----------
+
+    async clickTake(take) {
+        let clip = this.readDoc().clips[this.sel];
+        await this.showTake(clip.id, take);
+        this.render(true);
+        let v = this.version(clip.id, take);
+        if (v?.done) {
+            this.playVersion(this.sel, v);
+        }
+        else if (this.big?.clip) {
+            this.closeBig();
+        }
+    },
+
+    async deleteDraft(id) {
+        let clip = this.readDoc().clips[this.sel], t = this.takesOf(clip.id);
+        if (!confirm(`Throw away this prepared prompt of Clip ${this.sel}?`)) {
+            return;
+        }
+        if (t.view == id) {
+            let versions = this.versionsOf(clip.id) || [];
+            let other = (this.version(clip.id, t.pick) || versions[versions.length - 1])?.version || t.drafts.find(d => d.id != id)?.id;
+            if (!other) {
+                return;
+            }
+            await this.showTake(clip.id, other);
+            if (t.view == id) {
+                return; // the other one could not be shown, and that was said
+            }
+        }
+        t.drafts = t.drafts.filter(d => d.id != id);
+        this.markDirty();
+        this.render(true);
+    },
+
+    async deleteVersion(clipId, v) {
+        let i = this.readDoc().clips.findIndex(c => c.id == clipId), t = this.takesOf(clipId);
+        if (!confirm(`Delete ${this.shortName(v.version)} of Clip ${i} for good? Its video, prompt and settings are gone then.`)) {
+            return;
+        }
+        try {
+            await this.request('VSPanelClipDelete', { film: this.proj.film, clip: t.key, version: v.version });
+            this.closeBig();
+            await this.loadVersions();
+            if (t.pick == v.version) {
+                t.pick = (this.versionsOf(clipId) || []).filter(x => x.done).pop()?.version || null;
+            }
+            if (t.view == v.version && t.pick) {
+                // not through showTake alone: with the version gone, its text in the fields would become a [next]
+                let id = this.newKey('n');
+                t.drafts.push({ id, snap: null });
+                t.view = id;
+                await this.showTake(clipId, t.pick);
+                if (t.view == t.pick) {
+                    t.drafts = t.drafts.filter(d => d.id != id);
+                }
+            }
+            this.markDirty();
+        }
+        catch (e) {
+            this.fail(e.message);
+        }
+        this.render(true);
+    },
+
+    // ---------- looking at a version ----------
+
+    async blobUrl(path) {
+        return URL.createObjectURL(await (await fetch(await this.request('VSPanelMedia', { path }).then(d => d.data))).blob());
+    },
+
+    /** Plays a version large over the right column. A 'continue' starts 2 s before the join, with the clip it was made from. */
+    async playVersion(i, v) {
+        this.closeBig();
+        let clipId = this.readDoc().clips[i].id, from = v.info?.from;
+        let before = from && Object.values(this.versions).flat().find(x => x.done && x.info && x.folder.endsWith(`\\${from.key}\\${from.version}`));
+        let el = document.createElement('div');
+        el.className = 'vsp-big';
+        el.innerHTML = `<div class="bh"><span>Clip ${i} · ${this.shortName(v.version)}${before ? ` · starts 2 s before the join` : ''}</span><button class="vsp-btn small em" data-use="1">Use</button><button class="vsp-btn small" data-delver="1">Delete</button>`
+            + `<button class="vsp-btn small" data-x="1" title="Close (Esc)">✕</button></div><div class="bm"><video controls></video></div>`;
+        let big = this.big = { el, proj: this.proj, clip: clipId, version: v.version, urls: [] };
+        let video = el.querySelector('video'), use = el.querySelector('[data-use]');
+        big.mark = () => {
+            let on = this.takesOf(clipId).pick == v.version;
+            use.disabled = on;
+            use.textContent = on ? 'Used ✓' : 'Use';
+        };
+        big.mark();
+        el.addEventListener('mousedown', e => e.target.tagName != 'VIDEO' && e.preventDefault());
+        el.querySelector('[data-x]').addEventListener('click', () => this.closeBig());
+        use.addEventListener('click', () => {
+            this.takesOf(clipId).pick = v.version;
+            big.mark();
+            this.markDirty();
+            this.render(true);
+        });
+        el.querySelector('[data-delver]').addEventListener('click', () => this.deleteVersion(clipId, v));
+        this.root.querySelector('.vsp-right').appendChild(el);
+        try {
+            let urls = await Promise.all([v, before].filter(x => x).map(x => this.blobUrl(`${x.folder}\\clip.mp4`)));
+            if (this.big !== big) {
+                urls.forEach(u => URL.revokeObjectURL(u));
+                return;
+            }
+            big.urls = urls;
+            video.src = urls[0];
+            let play = () => video.play().catch(() => {}); // the browser wants a click first: the controls are there
+            if (!before) {
+                play();
+                return;
+            }
+            // the film changes over in the middle of the frames both clips have
+            let end = (before.info.made.length - Math.ceil(from.lock / 2)) / VSWorkflow.FPS, begin = Math.floor(from.lock / 2) / VSWorkflow.FPS;
+            let lead = document.createElement('video');
+            lead.className = 'lead';
+            lead.src = urls[1];
+            lead.currentTime = Math.max(0, end - 2);
+            video.currentTime = begin;
+            el.querySelector('.bm').appendChild(lead);
+            let over = () => {
+                if (lead.isConnected) {
+                    lead.pause();
+                    lead.remove();
+                    play();
+                }
+            };
+            let look = () => {
+                if (lead.isConnected) {
+                    lead.currentTime >= end || lead.ended ? over() : setTimeout(look, 10); // not requestAnimationFrame: that stands still while the page is not in front
+                }
+            };
+            lead.addEventListener('click', over);
+            lead.addEventListener('error', over);
+            lead.play().then(look, over);
+        }
+        catch (e) {
+            this.fail(`MoviePanel: ${this.shortName(v.version)} of Clip ${i} could not be played: ${e.message}`);
+        }
+    }
+});

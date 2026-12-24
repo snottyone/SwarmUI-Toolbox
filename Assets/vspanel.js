@@ -56,6 +56,9 @@ class VSPanelUI {
         this.boxh = this.loadJson('vsp_boxh', {});
         this.cols = this.loadJson('vsp_cols', {});
         this.root = null;
+        this.versions = {}; // clip folder -> its kept versions, of the film versionsFilm (vsclips.js)
+        this.versionsFilm = null;
+        this.quiet = 0;
     }
 
     // ---------- small helpers ----------
@@ -800,12 +803,15 @@ class VSPanelUI {
     deleteClip(index) {
         let doc = this.readDoc();
         let clip = doc.clips[index];
-        if (!clip || !confirm(`Delete Clip ${index}?`)) {
+        let kept = clip ? this.versionsOf(clip.id) || [] : [];
+        let folder = kept[0]?.folder.replace(/\\[^\\]+$/, '');
+        if (!clip || !confirm(`Delete Clip ${index}?${kept.length ? ` It leaves the project; its ${kept.length} kept version${kept.length == 1 ? '' : 's'} stay in ${folder}` : ''}`)) {
             return;
         }
         this.removeClipSections(index);
         this.editDoc(d => d.clips.splice(index, 1));
         delete this.proj.fields[clip.id];
+        delete this.proj.takes?.[clip.id];
         this.sel = Math.min(this.sel, Math.max(0, doc.clips.length - 2));
         this.markDirty();
         this.render();
@@ -925,6 +931,12 @@ class VSPanelUI {
 
     /** Unsaved changes: Save / Don't save / Cancel. Resolves true when it is fine to go on. */
     async okToLeave() {
+        if (this.proj.line?.length || this.starting) {
+            if (await this.ask(`${this.proj.line.length} still waiting to be made. They will not be made when you leave this project.`, ['Leave', 'Cancel']) != 'Leave') {
+                return false;
+            }
+            this.proj.line = [];
+        }
         if (!this.proj.dirty) {
             return true;
         }
@@ -937,59 +949,64 @@ class VSPanelUI {
 
     // ---------- project files ----------
 
+    /** Takes the uploaded data out of a clip; project pictures and picked files stay as their path. What cannot be kept goes to saveProblems. */
+    stripClip(clip, ci) {
+        let pics = this.proj.pictures;
+        this.saveProblems = this.saveProblems || [];
+        clip.references = (clip.references || []).filter(ref => {
+            let name = ref.uploadedMedia?.fileName;
+            let path = name && pics.find(p => this.baseName(p) == name);
+            if (path && ref.kind == 'image') {
+                ref.vspPicture = path;
+                ref.uploadedMedia.data = '';
+                return true;
+            }
+            // VideoStages holds the upload's data only in this page (its 'vst-browser-media:' handle) - it cannot go into the file
+            if (`${ref.uploadedMedia?.data || ''}`.startsWith('vst-browser-media:')) {
+                this.saveProblems.push(`Clip ${ci}: reference ${name || ref.source} is not a project picture - left out of the file`);
+                return false;
+            }
+            return true;
+        });
+        // keyframe pictures: kept as the project picture's path, like references
+        (clip.keyframes || []).forEach((k, ki) => {
+            let name = k.uploadedImage?.fileName;
+            let path = name && pics.find(p => this.baseName(p) == name);
+            if (path) {
+                k.vspPicture = path;
+                k.uploadedImage.data = '';
+            }
+            else if (`${k.uploadedImage?.data || ''}`.startsWith('vst-browser-media:')) {
+                this.saveProblems.push(`Clip ${ci}: keyframe ${ki} picture ${name || ''} is not a project picture - saved without its picture`);
+                k.uploadedImage = null;
+            }
+        });
+        // video and sound files: kept as their path (owner: "by path")
+        let byPath = (holder, key, what) => {
+            let m = holder?.[key];
+            if (!m?.data) {
+                return;
+            }
+            let path = m.fileName && this.proj.media[m.fileName];
+            if (path) {
+                m.vspPath = path;
+                m.data = '';
+            }
+            else if (`${m.data}`.startsWith('vst-browser-media:')) {
+                this.saveProblems.push(`Clip ${ci}: ${what} ${m.fileName || ''} was not picked by path - saved without it`);
+                holder[key] = null;
+            }
+        };
+        byPath(clip, 'initVideo', 'source video');
+        byPath(clip, 'uploadedAudio', 'audio file');
+    }
+
     projectFile() {
         let doc = this.readDoc();
         let pics = this.proj.pictures;
         let vs = JSON.parse(JSON.stringify(doc));
         this.saveProblems = [];
-        vs.clips.forEach((clip, ci) => {
-            clip.references = (clip.references || []).filter(ref => {
-                let name = ref.uploadedMedia?.fileName;
-                let path = name && pics.find(p => this.baseName(p) == name);
-                if (path && ref.kind == 'image') {
-                    ref.vspPicture = path;
-                    ref.uploadedMedia.data = '';
-                    return true;
-                }
-                // VideoStages holds the upload's data only in this page (its 'vst-browser-media:' handle) - it cannot go into the file
-                if (`${ref.uploadedMedia?.data || ''}`.startsWith('vst-browser-media:')) {
-                    this.saveProblems.push(`Clip ${ci}: reference ${name || ref.source} is not a project picture - left out of the file`);
-                    return false;
-                }
-                return true;
-            });
-            // keyframe pictures: kept as the project picture's path, like references
-            (clip.keyframes || []).forEach((k, ki) => {
-                let name = k.uploadedImage?.fileName;
-                let path = name && pics.find(p => this.baseName(p) == name);
-                if (path) {
-                    k.vspPicture = path;
-                    k.uploadedImage.data = '';
-                }
-                else if (`${k.uploadedImage?.data || ''}`.startsWith('vst-browser-media:')) {
-                    this.saveProblems.push(`Clip ${ci}: keyframe ${ki} picture ${name || ''} is not a project picture - saved without its picture`);
-                    k.uploadedImage = null;
-                }
-            });
-            // video and sound files: kept as their path (owner: "by path")
-            let byPath = (holder, key, what) => {
-                let m = holder?.[key];
-                if (!m?.data) {
-                    return;
-                }
-                let path = m.fileName && this.proj.media[m.fileName];
-                if (path) {
-                    m.vspPath = path;
-                    m.data = '';
-                }
-                else if (`${m.data}`.startsWith('vst-browser-media:')) {
-                    this.saveProblems.push(`Clip ${ci}: ${what} ${m.fileName || ''} was not picked by path - saved without it`);
-                    holder[key] = null;
-                }
-            };
-            byPath(clip, 'initVideo', 'source video');
-            byPath(clip, 'uploadedAudio', 'audio file');
-        });
+        vs.clips.forEach((clip, ci) => this.stripClip(clip, ci));
         return {
             version: 2,
             note: this.proj.note || '',
@@ -997,6 +1014,9 @@ class VSPanelUI {
             media: this.proj.media,
             pictures: pics,
             project_fields: this.proj.project_fields,
+            film: this.proj.film || '',
+            run: this.proj.run || null,
+            takes: doc.clips.map(c => this.proj.takes?.[c.id] || null),
             clips: doc.clips.map(c => this.proj.fields[c.id] || { template: this.RAW, raw: this.clipBody(doc.clips.indexOf(c)) || '' }),
             videostages: vs,
             prompt: this.promptInput().value
@@ -1089,7 +1109,7 @@ class VSPanelUI {
             }
             return (await answer.json())[node];
         };
-        let names = ['UNETLoader', 'LoraLoaderModelOnly', 'VAELoader', 'CLIPLoader', 'ModelAttentionBackend', own ? 'SwarmKSampler' : 'H3StudioContextKSampler', ...(own ? ['ToolboxH3Film'] : [])];
+        let names = ['UNETLoader', 'LoraLoaderModelOnly', 'VAELoader', 'CLIPLoader', 'ModelAttentionBackend', own ? 'SwarmKSampler' : 'H3StudioContextKSampler', ...(own ? ['ToolboxH3Keep'] : [])];
         let [unet, lora, vae, clip, attention, segment, film] = await Promise.all(names.map(info));
         if (own && !film) {
             throw new Error('the ComfyUI of this PC does not have the Toolbox H3 nodes. They load when Swarm starts; its log says why if they did not.');
@@ -1166,9 +1186,13 @@ class VSPanelUI {
     }
 
     /** The open project (as it is on screen) in the form VSWorkflow needs, or null when it has something the workflow cannot do: that is on
-     * screen then. own = for the Toolbox's own nodes. */
-    async workflowParts(own = false) {
+     * screen then. own = for the Toolbox's own nodes. one = only clip one.index, with the prompt and settings of one.snap. */
+    async workflowParts(own = false, one = null) {
         let doc = this.readDoc();
+        if (one) {
+            let now = doc.clips[one.index];
+            doc.clips[one.index] = Object.assign({}, one.snap.clip, { id: now.id, boundaryOut: now.boundaryOut, boundaryOutOverlap: now.boundaryOutOverlap });
+        }
         let on = id => { // a Swarm field's value, null when its switch is off
             let el = document.getElementById(`input_${id}`), toggle = document.getElementById(`input_${id}_toggle`);
             return el && (!toggle || toggle.checked) && `${el.value}`.trim() !== '' ? el.value : null;
@@ -1178,9 +1202,9 @@ class VSPanelUI {
         if (randomSeed) {
             seed = Math.floor(Math.random() * 2147483647);
         }
-        let { clips, problems } = VSWorkflow.collect(doc, this.splitPrompt(this.promptInput().value), seed, i => this.workflowText(i, doc),
-            ref => this.proj.pictures.find(p => this.baseName(p) == ref.uploadedMedia?.fileName), own);
-        if (own && !problems.length) {
+        let { clips, problems } = VSWorkflow.collect(doc, this.splitPrompt(this.promptInput().value), seed, i => one ? one.snap.text : this.workflowText(i, doc),
+            ref => this.proj.pictures.find(p => this.baseName(p) == ref.uploadedMedia?.fileName), own, one ? one.index : null);
+        if (own && !one && !problems.length) {
             problems.push(...VSWorkflow.joinProblems(clips));
         }
         let fps = Math.round(parseFloat(this.fpsInput()?.value) || 24);
@@ -1612,7 +1636,7 @@ class VSPanelUI {
             }
             return c;
         });
-        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, dirty: false };
+        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, run: null, line: [], dirty: false };
         try {
             if (file.videostages) {
                 let vs = file.videostages;
@@ -1650,7 +1674,15 @@ class VSPanelUI {
                 if (fieldList[i]) {
                     proj.fields[clip.id] = fieldList[i];
                 }
+                if (file.takes?.[i]) {
+                    proj.takes[clip.id] = file.takes[i];
+                }
             });
+            if (file.run && proj.takes) {
+                let clip = doc.clips.find(c => proj.takes[c.id]?.key == file.run.key);
+                proj.run = clip ? Object.assign({}, file.run, { clip: clip.id }) : null; // was running when it was saved: watchRun looks how it ended
+                this.quiet = 0;
+            }
             this.proj = proj;
             if (!file.videostages) {
                 doc.clips.forEach((clip, i) => this.writeClip(i));
@@ -1663,6 +1695,7 @@ class VSPanelUI {
         }
         this.sel = 0;
         this.render();
+        this.showVersions();
         if (problems.length) {
             this.fail(`MoviePanel, opening ${name}:\n` + problems.join('\n'));
         }
@@ -1708,13 +1741,22 @@ class VSPanelUI {
         }
         this.root.classList.add('show');
         this.render();
+        this.showVersions();
         this.loadTemplates().then(() => this.render(), e => this.fail(`MoviePanel: ${e.message}`));
         if (!this.loras) {
             this.loadLoras().then(() => this.render(), e => this.fail(`MoviePanel: the LoRA list could not be read: ${e.message}`));
         }
     }
 
+    /** The kept versions are read when the panel opens or another project comes up. */
+    showVersions() {
+        this.loadVersions().then(news => news && this.render(), e => this.fail(`MoviePanel: the kept clips could not be listed: ${e.message}`));
+    }
+
     close() {
+        if (this.big?.clip) {
+            this.closeBig(); // a clip would go on playing unseen
+        }
         this.keepBoxHeights();
         this.root.querySelector('.vsp-pop')?.remove();
         this.root.classList.remove('show');
@@ -1877,7 +1919,7 @@ class VSPanelUI {
         return `<div class="vsp-clip${i == this.sel ? ' sel' : ''}${clip.skipped ? ' skipped' : ''}" data-clip="${i}" style="--hue:${hue}">`
             + `<span class="vsp-x x" data-delclip="${i}" title="Delete clip">✕</span><span class="n">${i}</span>`
             + `<div class="meta">${(clip.stages || []).length} stage · ${clip.duration} s · ${this.esc(f ? f.template : 'no fields')}${clip.skipped ? ' · skipped' : ''}</div>`
-            + `<div class="ptxt">${this.esc([shot, text].filter(x => x).join(' · ').replace(/\s+/g, ' ')) || '&nbsp;'}</div></div>`;
+            + `<div class="ptxt">${this.esc([shot, text].filter(x => x).join(' · ').replace(/\s+/g, ' ')) || '&nbsp;'}</div>${this.cardVersion(clip, i, doc)}</div>`;
     }
 
     picsHtml() {
@@ -2676,6 +2718,7 @@ class VSPanelUI {
             return;
         }
         this.syncJoinLines(doc);
+        this.syncTakes(doc);
         this.keepBoxHeights();
         let scroll = [...this.root.querySelectorAll('.vsp-col')].map(c => c.scrollTop);
         this.sel = Math.max(0, Math.min(this.sel, doc.clips.length - 1));
@@ -2688,23 +2731,25 @@ class VSPanelUI {
             + `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle?.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>`
             + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button><button class="vsp-btn" data-act="workflow" title="Saves the project as a ComfyUI workflow with locked joins (node pack ComfyUI-H3-TimelineLongVideos) into the Comfy tab's Workflows bar">Save as Comfy workflow</button>`
             + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
-            + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">Generate without VS</button><button class="vsp-btn em big" data-act="generate">Generate</button><button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
+            + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button><button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">Generate without VS</button><button class="vsp-btn em big" data-act="generate">Generate</button><button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
             + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button></div>`
             + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
             + `<button class="vsp-btn small" data-act="addpics" style="margin-top:6px">Add…</button><div class="vsp-paste"><textarea rows="3" placeholder="Picture paths, one per line"></textarea><button class="vsp-btn small" data-act="addpaths">Add these</button></div></div>`
             + `<div class="vsp-grip" data-grip="left"></div>`
-            + `<div class="vsp-col" style="width:${mid}px;flex:none">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel}</h3>${this.promptSection(clip, this.sel)}${this.joinSection(clip, this.sel, doc)}` : '<div class="vsp-hint">Add a clip to start.</div>') + `</div>`
+            + `<div class="vsp-col" style="width:${mid}px;flex:none">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel}</h3>${this.takesRow(clip, this.sel, doc)}<div class="vsp-own">${this.promptSection(clip, this.sel)}</div>${this.joinSection(clip, this.sel, doc)}` : '<div class="vsp-hint">Add a clip to start.</div>') + `</div>`
             + `<div class="vsp-grip" data-grip="mid"></div>`
-            + `<div class="vsp-right"><div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel} settings</h3>${this.clipSettings(clip, this.sel)}${this.stagesSection(clip, doc)}${this.refsSection(clip, this.sel, doc)}${this.otherSections(clip, this.sel, doc)}` : '')
+            + `<div class="vsp-right"><div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel} settings</h3><div class="vsp-own">${this.clipSettings(clip, this.sel)}${this.stagesSection(clip, doc)}${this.refsSection(clip, this.sel, doc)}${this.otherSections(clip, this.sel, doc)}</div>` : '')
             + `<h3 class="vsp-colhead" style="margin-top:16px">For all clips</h3>${this.globalSections(doc)}</div></div></div>`;
         if (this.big && this.big.proj !== this.proj) {
-            this.big = null; // another project was opened
+            this.closeBig(); // another project was opened
         }
         if (this.big) {
             this.root.querySelector('.vsp-right').appendChild(this.big.el); // the same element: zoom and position stay
+            this.big.mark?.();
         }
         this.wire();
+        this.markFields(doc);
         this.root.querySelectorAll('.vsp-col').forEach((c, i) => c.scrollTop = scroll[i] || 0); // after wire(): the boxes have their heights now
         // a question or picker that is open stays open: the redraw after a changed field wiped New's "Save the changes?" and New did nothing
         if (pop && pop.dataset.at == `${this.sel}/${doc.clips.length}`) {
@@ -2855,6 +2900,8 @@ class VSPanelUI {
     }
 
     closeBig() {
+        this.big?.el.querySelectorAll('video').forEach(v => v.pause());
+        this.big?.urls?.forEach(u => URL.revokeObjectURL(u));
         this.big?.el.remove();
         this.big = null;
     }
@@ -2892,6 +2939,19 @@ class VSPanelUI {
             this.close();
             return;
         }
+        if (this.locked && t.closest('.vsp-own') && !t.matches('img')) {
+            return; // the running version: ✎ is the way to change something
+        }
+        let hit = (name, fn) => {
+            let x = t.closest(`[data-${name}]`);
+            if (x) {
+                fn(x.dataset[name]);
+            }
+            return !!x;
+        };
+        if (hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil())) {
+            return;
+        }
         if (t.matches('.vsp-pic img, .vsp-ref img')) {
             if (t.naturalWidth) { // else it could not be read, and the reason stands in its place
                 this.showBig(t.src, t.dataset.pic ? this.baseName(t.dataset.pic) : '');
@@ -2906,6 +2966,9 @@ class VSPanelUI {
         }
         let card = t.closest('[data-clip]');
         if (card) {
+            if (this.big?.clip && this.sel != parseInt(card.dataset.clip)) {
+                this.closeBig();
+            }
             this.sel = parseInt(card.dataset.clip);
             this.render();
             return;
@@ -2917,6 +2980,8 @@ class VSPanelUI {
         else if (act == 'saveas') this.save(true);
         else if (act == 'workflow') this.saveWorkflow();
         else if (act == 'ownfilm') this.generateOwn();
+        else if (act == 'makemissing') this.makeMissing(false);
+        else if (act == 'makefilm') this.makeMissing(true);
         else if (act == 'generate') {
             // owner: "clicking generate should close the panel"
             this.close();
@@ -3065,6 +3130,7 @@ class VSPanelUI {
         if (t.dataset.startpic) {
             this.proj.startPicture = t.checked;
             this.markDirty();
+            this.render(true);
             return;
         }
         if (t.dataset.enable) {
@@ -3197,7 +3263,7 @@ class VSPanelUI {
                 }
                 let shared = key.replace(/Enabled$/, '');
                 if (!this.proj.perClip && this.SHARED.some(s => s.key == shared)) {
-                    d.clips.forEach(other => this.copyShared(stage, other.stages?.[si], shared));
+                    d.clips.forEach(other => other !== c && this.shareIntoDraft(other.id, stage, si, shared) || this.copyShared(stage, other.stages?.[si], shared));
                 }
             });
             this.render(true);
@@ -3396,6 +3462,11 @@ class VSPanelUI {
         };
         lookForLost();
         setInterval(() => this.keepTick(), 1000);
+        if (this.proj.line?.length && !this.proj.run) {
+            this.dropLine(this.proj, 0); // the page went away in between: nothing starts by itself hours later
+            this.saveProj();
+        }
+        setInterval(() => this.watchRun(), 3000);
         let addButton = () => {
             let link = document.querySelector('a[href="#VideoStages-Timeline-Tab"]');
             if (!link) {
