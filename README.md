@@ -93,7 +93,7 @@ Toolbox tab: a list of pictures you collect to do something with later. Each Swa
 - Columns: click a title to sort, drag a title to move the column, drag its right edge to change the width. Row height has its own slider. Layout and sort are kept.
 - Status labels (word and colour) and short names for models are set in the Toolbox Setup.
 - Remove ticked takes pictures out of the list; the files are not touched.
-- Add to panel opens the MoviePanel with the picture: with no project (or an empty one) it starts a new project with the picture as Clip 0's reference; with a project open the picture joins the project pictures.
+- To panel opens the MoviePanel with the picture: with no project (or an empty one) it starts a new project with the picture as Clip 0's reference; with a project open the picture joins the project pictures.
 
 ## Model downloader names
 
