@@ -365,7 +365,7 @@ Object.assign(VSPanelUI.prototype, {
         let chips = versions.map(v => {
             let running = run?.version == v.version, pick = t.pick == v.version && v.done;
             let under = running ? 'running…' : v.info?.video ? 'finished video' : v.done ? (v.minutes === undefined ? '' : `${v.minutes} min`) : 'stopped';
-            return `<div class="vsp-take${t.view == v.version ? ' on' : ''}${running ? ' runs' : ''}" data-take="${v.version}" title="${v.done ? 'Shows its prompt and settings and plays it' : 'Shows its prompt and settings'}">${running ? '' : `<span class="vsp-x" data-delversion="${v.version}" title="Delete this version">✕</span>`}`
+            return `<div class="vsp-take${t.view == v.version ? ' on' : ''}${running ? ' runs' : ''}" data-take="${v.version}" title="Shows its prompt and settings">${v.done ? `<span class="vsp-x play" data-playversion="${v.version}" title="Plays it, over the settings on the right">▶</span>` : ''}${running ? '' : `<span class="vsp-x" data-delversion="${v.version}" title="Delete this version">✕</span>`}`
                 + (v.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="">` : '<div class="noimg"></div>') + `<div>${this.shortName(v.version)}${pick ? ' ✓' : ''}</div><small>${under}</small></div>`;
         });
         if (versions.length || t.drafts.length > 1) {
@@ -934,17 +934,20 @@ Object.assign(VSPanelUI.prototype, {
 
     // ---------- the row ----------
 
+    /** Shows a version's prompt and settings. It is not played: the player covers the settings (owner 2026-12-24: "don't autoreplace the whole
+     * important part with a preview that noone asked for, when changing clips"), ▶ on the version does that. */
     async clickTake(take) {
         let clip = this.readDoc().clips[this.sel];
         await this.showTake(clip.id, take);
-        this.render(true);
-        let v = this.version(clip.id, take);
-        if (v?.done) {
-            this.playVersion(this.sel, v);
-        }
-        else if (this.big?.clip) {
+        if (this.big?.clip) {
             this.closeBig();
         }
+        this.render(true);
+    },
+
+    /** ▶ on a version: only plays it, the fields stay as they are. */
+    playChip(name) {
+        this.playVersion(this.sel, this.version(this.readDoc().clips[this.sel].id, name));
     },
 
     /** The prompt fields of another clip into the selected one, as a new [next] (owner 2026-12-24: "just the pmpt filds"). The clip keeps its

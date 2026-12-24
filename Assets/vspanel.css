@@ -116,6 +116,8 @@
 #vsp .vsp-take.next .noimg { background: none; border: 1px dashed var(--light-border, #3f3f46); }
 #vsp .vsp-take small { color: var(--text-soft, #aaa); }
 #vsp .vsp-take .vsp-x { position: absolute; top: 2px; right: 4px; background: #000a; border-radius: 3px; padding: 0 4px; }
+#vsp .vsp-take .vsp-x.play { right: auto; left: 4px; padding: 1px 8px; color: #fff; }
+#vsp .vsp-take .vsp-x.play:hover { background: var(--emphasis, #7855e1); }
 #vsp .vsp-takeact { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
 #vsp .vsp-seed { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
 #vsp .vsp-seed input { width: 150px; }
