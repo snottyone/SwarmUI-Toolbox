@@ -16,7 +16,6 @@ RATE = STEPS_PER_SECOND * SAMPLES_PER_STEP
 
 SPLICE_FADE = 0.010  # seconds, both sides hold the same sound there
 EDGE_FADE = 0.005    # seconds, at a cut and at the ends of the film
-FREE_SOUND = 16      # sound steps (0.4 s) at the end of the locked part that a continue makes itself
 
 
 def frames_of(video_steps):
@@ -44,13 +43,19 @@ def sample_at(frame):
 
 
 def locked_steps(previous_frames, lock):
-    """What a continue takes over: (first video step, video steps, first sound step, sound steps) in the clip before.
-    The sound's last 0.4 s are left out: a clip can end in a noise (first real film, 2026-12-24: a swell in the last 0.35 s, taken over and
-    then dropped, "around 5 s"). The film changes over in the middle of the locked frames, so it never plays the old clip's end."""
+    """What a continue takes over: (first video step, video steps, first sound step, sound steps) in the clip before."""
     if previous_frames < lock:
         raise ValueError(f"Toolbox H3: the clip before has {previous_frames} frames, the next one takes over {lock}")
     steps = video_steps_of(lock)
-    return video_steps_of(previous_frames) - steps, steps, sound_step(previous_frames - lock), sound_step(lock) - FREE_SOUND
+    return video_steps_of(previous_frames) - steps, steps, sound_step(previous_frames - lock), sound_step(lock)
+
+
+def sound_freedom(steps, lock):
+    """How free H3 is in each sound step a continue takes over: 0 = locked, 1 = all new. Locked a little past the middle of the locked
+    frames, where the film changes over; from there it rises evenly. H3 carries the picture on across a hard edge, but not the sound: all
+    three first films (2026-12-24) had a jump or a small thump exactly where the sound's lock ended, wherever that was."""
+    firm = sound_step(lock // 2) + 4
+    return ((torch.arange(steps, dtype=torch.float32) - firm + 1) / (sound_step(lock) - firm + 1)).clamp(0, 1)
 
 
 def plan(clips):

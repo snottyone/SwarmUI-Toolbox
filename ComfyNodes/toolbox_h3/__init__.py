@@ -31,13 +31,13 @@ class ToolboxH3Continue:
         return {"required": {
             "latent": ("LATENT", {"tooltip": "The empty latent of the new clip, long enough for the frames taken over plus the new ones."}),
             "previous": ("LATENT", {"tooltip": "The finished clip before it."}),
-            "frames": ("INT", {"default": 39, "min": 39, "max": 243, "step": 51, "tooltip": "How many of its last frames are taken over and locked. Of their sound, the last 0.4 s are made new."}),
+            "frames": ("INT", {"default": 39, "min": 39, "max": 243, "step": 51, "tooltip": "How many of its last frames are taken over and locked. The lock on their sound fades out over the second half."}),
         }}
 
     CATEGORY = "Toolbox/H3"
     RETURN_TYPES = ("LATENT",)
     FUNCTION = "lock"
-    DESCRIPTION = "The new clip begins with the end of the clip before, picture and sound, and H3 cannot change that part (but for the last 0.4 s of the sound)."
+    DESCRIPTION = "The new clip begins with the end of the clip before, picture and sound, and H3 cannot change that part (the lock on the sound fades out over its second half)."
 
     def lock(self, latent, previous, frames):
         video, audio = (part.clone() for part in streams(latent))
@@ -49,11 +49,12 @@ class ToolboxH3Continue:
             raise ValueError(f"Toolbox H3: the new clip has nothing new after the {frames} frames it takes over")
         v_from, v_steps, a_from, a_steps = timeline.locked_steps(timeline.frames_of(old_video.shape[2]), frames)
         old_sound = old_audio[..., a_from:a_from + a_steps]
+        a_steps = old_sound.shape[-1]  # the sound's length is rounded: its last step may be missing
         video[:, :, :v_steps] = old_video[:, :, v_from:].to(video)
         audio[..., :a_steps] = old_sound.to(audio)
         video_mask, audio_mask = torch.ones_like(video[:, :1]), torch.ones_like(audio[:, :1])
         video_mask[:, :, :v_steps] = 0
-        audio_mask[..., :a_steps] = 0
+        audio_mask[..., :a_steps] = timeline.sound_freedom(a_steps, frames).to(audio_mask)
         nested = comfy.nested_tensor.NestedTensor
         return ({**latent, "samples": nested((video, audio)), "noise_mask": nested((video_mask, audio_mask))},)
 
