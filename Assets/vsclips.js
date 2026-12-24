@@ -1071,7 +1071,7 @@ Object.assign(VSPanelUI.prototype, {
         this.render(true);
     },
 
-    /** ✕ on a version in the row; the button over the player does the same (owner 2026-12-24: "the delete button needs to move, or do two"). */
+    /** ✕ on a version in the row: the only delete (owner 2026-12-24 about the one that was in the player: "at best, thoughtlessly placed", "obsoleted by the X in the clips"). */
     async deleteChip(name) {
         let id = this.readDoc().clips[this.sel].id, v = this.version(id, name);
         if (v) {
@@ -1147,7 +1147,7 @@ Object.assign(VSPanelUI.prototype, {
         let before = from && Object.values(this.versions).flat().find(x => x.done && x.info && x.folder.endsWith(`\\${from.key}\\${from.version}`));
         let el = document.createElement('div');
         el.className = 'vsp-big';
-        el.innerHTML = `<div class="bh"><span>Clip ${i} · ${this.shortName(v.version)}${v.info?.video ? ` · ${this.esc(v.info.made.video)}` : ''}${before ? ` · starts 2 s before the join` : ''}</span><button class="vsp-btn small em" data-use="1">Use</button><button class="vsp-btn small" data-delver="1">Delete</button>`
+        el.innerHTML = `<div class="bh"><span>Clip ${i} · ${this.shortName(v.version)}${v.info?.video ? ` · ${this.esc(v.info.made.video)}` : ''}${before ? ` · starts 2 s before the join` : ''}</span><button class="vsp-btn small em" data-use="1">Use</button>`
             + `<button class="vsp-btn small" data-x="1" title="Close (Esc)">✕</button></div><div class="bm"><video controls></video></div>`;
         let big = this.big = { el, proj: this.proj, clip: clipId, version: v.version, urls: [] };
         let video = el.querySelector('video'), use = el.querySelector('[data-use]');
@@ -1165,7 +1165,6 @@ Object.assign(VSPanelUI.prototype, {
             this.markDirty();
             this.render(true);
         });
-        el.querySelector('[data-delver]').addEventListener('click', () => this.deleteVersion(clipId, v));
         this.root.querySelector('.vsp-right').appendChild(el);
         try {
             let urls = await Promise.all([v, before].filter(x => x).map(x => this.blobUrl(`${x.folder}\\clip.mp4`)));
