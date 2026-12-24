@@ -1839,7 +1839,7 @@ class VSPanelUI {
         }
     }
 
-    /** Pic Box 'Use as reference' (owner 2026-12-22: "it sends the pic and me to the now open panel with the pic there"). No project or an
+    /** Pic Box 'Add to panel', until 2026-12-24 'Use as reference' (owner 2026-12-22: "it sends the pic and me to the now open panel with the pic there"). No project or an
      * empty one: a new project, the picture in the project pictures AND as Clip 0's reference. A project open: the picture only joins the pictures. */
     async useAsReference(path) {
         if (!this.dataInput()) {
@@ -2062,7 +2062,7 @@ class VSPanelUI {
 
     picsHtml() {
         return this.proj.pictures.map((p, i) => `<div class="vsp-pic" title="${this.esc(p)}"><img data-pic="${this.esc(p)}" alt=""><span class="vsp-x" data-delpic="${i}" title="Remove from the project">✕</span>`
-            + `<div>${this.esc(this.baseName(p))}</div></div>`).join('') || '<span class="vsp-hint">none yet - Pic Box "Use as reference", or Add…</span>';
+            + `<div>${this.esc(this.baseName(p))}</div></div>`).join('') || '<span class="vsp-hint">none yet - Pic Box "Add to panel", or Add…</span>';
     }
 
     fieldInput(fl, f, clipId) {
@@ -3372,7 +3372,7 @@ class VSPanelUI {
 
     pickPicture(title = `Picture for Clip ${this.sel}`, onPick = path => this.setReference(this.sel, path)) {
         if (!this.proj.pictures.length) {
-            this.fail('MoviePanel: the project has no pictures yet (Pic Box "Use as reference", or Add… under Project pictures).');
+            this.fail('MoviePanel: the project has no pictures yet (Pic Box "Add to panel", or Add… under Project pictures).');
             return;
         }
         let pop = this.popup(`<span style="font-weight:600">${this.esc(title)}</span>`,`<div class="pb">${this.proj.pictures.map((p, i) => `<div class="vsp-lcard" data-i="${i}"><img data-pic="${this.esc(p)}" style="object-fit:contain"><div>${this.esc(this.baseName(p))}</div></div>`).join('')}</div>`);

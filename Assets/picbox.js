@@ -635,7 +635,7 @@ class PicBoxUI {
             span.appendChild(init);
             let reference = document.createElement('button');
             reference.className = 'basic-button picbox-init';
-            reference.textContent = 'Use as reference';
+            reference.textContent = 'Add to panel';
             reference.title = 'Opens the MoviePanel and adds the picture to its project pictures; no clip changes. Only in an empty project it starts Clip 0 with it.';
             reference.addEventListener('click', () => this.useAsReference(item));
             span.appendChild(reference);
