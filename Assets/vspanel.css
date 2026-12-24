@@ -1,4 +1,4 @@
-/* VS panel: full-page panel over Swarm that edits VideoStages (layout = mockup A, three columns). Everything scoped under #vsp. */
+/* MoviePanel: full-page panel over Swarm that edits VideoStages (layout = mockup A, three columns). Everything scoped under #vsp. */
 #vsp { position: fixed; inset: 0; z-index: 1040; display: none; flex-direction: column; background: var(--background, #161616); color: var(--text, #E4E4E4); font-size: 14px; }
 #vsp.show { display: flex; }
 #vsp * { box-sizing: border-box; }

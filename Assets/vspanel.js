@@ -1,7 +1,7 @@
 /**
- * VS panel: a full-page panel over Swarm that edits VideoStages (owner 2026-12-22: "a replacement for the terrible UI VS has").
+ * MoviePanel: a full-page panel over Swarm that edits VideoStages (owner 2026-12-22: "a replacement for the terrible UI VS has").
  * Layout = mockup A (owner: "definitely three columns"): clips + project pictures | the clip's H3 prompt fields + join | the clip's settings.
- * Opens with F8 or the 'VS Panel' button beside VideoStages' tab, Esc closes. Columns resize by their edges; fold state, column widths and
+ * Opens with F8 or the 'MoviePanel' button beside VideoStages' tab, Esc closes. Columns resize by their edges; fold state, column widths and
  * every text box's height (per clip) are remembered in this browser.
  *
  * Data: VideoStages keeps everything in Swarm's hidden field #input_videostages (JSON) and the clip prompts in the main prompt as
@@ -52,7 +52,7 @@ class VSPanelUI {
             return raw ? JSON.parse(raw) : fallback;
         }
         catch (e) {
-            showError(`VS panel: the saved panel data '${key}' in this browser could not be read (${e.message}) - starting without it.`);
+            showError(`MoviePanel: the saved panel data '${key}' in this browser could not be read (${e.message}) - starting without it.`);
             return fallback;
         }
     }
@@ -62,7 +62,7 @@ class VSPanelUI {
             localStorage.setItem(key, JSON.stringify(value));
         }
         catch (e) {
-            showError(`VS panel: could not keep '${key}' in this browser: ${e.message}`);
+            showError(`MoviePanel: could not keep '${key}' in this browser: ${e.message}`);
         }
     }
 
@@ -161,7 +161,7 @@ class VSPanelUI {
             doc = this.readDoc();
         }
         catch (e) {
-            this.fail(`VS panel: VideoStages' data could not be read (${e.message}) - nothing changed.`);
+            this.fail(`MoviePanel: VideoStages' data could not be read (${e.message}) - nothing changed.`);
             return;
         }
         fn(doc);
@@ -190,7 +190,7 @@ class VSPanelUI {
 
     tellRestored(before, after) {
         let n = count => `${count} clip${count == 1 ? '' : 's'}`;
-        this.fail(`VS panel: Swarm had put an older version of the project back (${n(before)}). Your last version (${n(after)}) is in place again.`);
+        this.fail(`MoviePanel: Swarm had put an older version of the project back (${n(before)}). Your last version (${n(after)}) is in place again.`);
         if (this.isOpen()) {
             this.render(true);
         }
@@ -222,7 +222,7 @@ class VSPanelUI {
             }
         }
         catch (e) {
-            this.fail(`VS panel: Swarm built its fields anew and the project could not be checked (${e.message}). Look at the clips before you save.`);
+            this.fail(`MoviePanel: Swarm built its fields anew and the project could not be checked (${e.message}). Look at the clips before you save.`);
         }
     }
 
@@ -260,7 +260,7 @@ class VSPanelUI {
         catch (e) {
             if (this.keepFailed != e.message) {
                 this.keepFailed = e.message;
-                this.fail(`VS panel: could not keep its copy of the project: ${e.message}`);
+                this.fail(`MoviePanel: could not keep its copy of the project: ${e.message}`);
             }
             this.keepReady = true;
             this.keptEl ??= this.dataInput();
@@ -286,7 +286,7 @@ class VSPanelUI {
         this.putClipTexts(copy.prompt);
         this.tellRestored((was.clips || []).length, after);
         if (problems.length) {
-            this.fail('VS panel, putting the last version back:\n' + problems.join('\n'));
+            this.fail('MoviePanel, putting the last version back:\n' + problems.join('\n'));
         }
     }
 
@@ -642,7 +642,7 @@ class VSPanelUI {
         return new Promise((resolve, reject) => {
             let button = this.vsAddButton();
             if (!button) {
-                reject(new Error('VS panel: VideoStages\' "+ Add clip" button was not found - is VideoStages loaded on this page?'));
+                reject(new Error('MoviePanel: VideoStages\' "+ Add clip" button was not found - is VideoStages loaded on this page?'));
                 return;
             }
             let before = this.readDoc().clips.length;
@@ -654,7 +654,7 @@ class VSPanelUI {
                     resolve(now - 1);
                 }
                 else if (++tries > 50) {
-                    reject(new Error('VS panel: VideoStages did not add the clip within 5 seconds.'));
+                    reject(new Error('MoviePanel: VideoStages did not add the clip within 5 seconds.'));
                 }
                 else {
                     setTimeout(check, 100);
@@ -770,7 +770,7 @@ class VSPanelUI {
             list = await this.loadLoras();
         }
         catch (e) {
-            this.fail(`VS panel: the LoRA list could not be read: ${e.message}`);
+            this.fail(`MoviePanel: the LoRA list could not be read: ${e.message}`);
             return;
         }
         // a MiniMax builder: only the MINIMAX LoRA folder and its subfolders (owner: "MAYBE just show the ones we need")
@@ -1002,7 +1002,7 @@ class VSPanelUI {
             this.saveProj();
             this.render();
             if (this.saveProblems.length) {
-                this.fail(`VS panel, saved ${d.name}, but:\n` + this.saveProblems.join('\n'));
+                this.fail(`MoviePanel, saved ${d.name}, but:\n` + this.saveProblems.join('\n'));
             }
             return true;
         }
@@ -1133,7 +1133,7 @@ class VSPanelUI {
             problems.push(...resolved.problems);
         }
         if (problems.length) {
-            this.fail(`VS panel: ${own ? 'nothing started' : 'no workflow saved'}. The workflow cannot do this:\n` + problems.join('\n'));
+            this.fail(`MoviePanel: ${own ? 'nothing started' : 'no workflow saved'}. The workflow cannot do this:\n` + problems.join('\n'));
             return null;
         }
         let core = this.coreDims();
@@ -1177,7 +1177,7 @@ class VSPanelUI {
             });
         }
         catch (e) {
-            this.fail(`VS panel: nothing started: ${e.message}`);
+            this.fail(`MoviePanel: nothing started: ${e.message}`);
         }
     }
 
@@ -1212,7 +1212,7 @@ class VSPanelUI {
             pop.style.inset = '30% 25% auto 25%';
         }
         catch (e) {
-            this.fail(`VS panel: no workflow saved: ${e.message}`);
+            this.fail(`MoviePanel: no workflow saved: ${e.message}`);
         }
     }
 
@@ -1398,7 +1398,7 @@ class VSPanelUI {
             }
         }
         if (problems.length) {
-            this.fail('VS panel: after the reload these project pictures could not be loaded again:\n' + problems.join('\n'));
+            this.fail('MoviePanel: after the reload these project pictures could not be loaded again:\n' + problems.join('\n'));
         }
     }
 
@@ -1483,7 +1483,7 @@ class VSPanelUI {
         this.sel = 0;
         this.render();
         if (problems.length) {
-            this.fail(`VS panel, opening ${name}:\n` + problems.join('\n'));
+            this.fail(`MoviePanel, opening ${name}:\n` + problems.join('\n'));
         }
     }
 
@@ -1500,7 +1500,7 @@ class VSPanelUI {
             doc = this.readDoc();
         }
         catch (e) {
-            this.fail(`VS panel: VideoStages' data could not be read (${e.message}).`);
+            this.fail(`MoviePanel: VideoStages' data could not be read (${e.message}).`);
             return;
         }
         this.open();
@@ -1522,14 +1522,14 @@ class VSPanelUI {
 
     open() {
         if (!this.dataInput()) {
-            this.fail('VS panel: this Swarm page has no VideoStages.');
+            this.fail('MoviePanel: this Swarm page has no VideoStages.');
             return;
         }
         this.root.classList.add('show');
         this.render();
-        this.loadTemplates().then(() => this.render(), e => this.fail(`VS panel: ${e.message}`));
+        this.loadTemplates().then(() => this.render(), e => this.fail(`MoviePanel: ${e.message}`));
         if (!this.loras) {
-            this.loadLoras().then(() => this.render(), e => this.fail(`VS panel: the LoRA list could not be read: ${e.message}`));
+            this.loadLoras().then(() => this.render(), e => this.fail(`MoviePanel: the LoRA list could not be read: ${e.message}`));
         }
     }
 
@@ -2082,7 +2082,7 @@ class VSPanelUI {
                 let c = d.clips[this.sel], prev = d.clips[this.sel - 1];
                 if (value == 'Previous Clip') {
                     if (!prev || this.audioOnlyBefore(d.clips, this.sel) !== null) {
-                        this.fail('VS panel: the clip before gives only sound - no video to start from.');
+                        this.fail('MoviePanel: the clip before gives only sound - no video to start from.');
                         return;
                     }
                     c.initVideo = { source: 'Previous Clip', data: '', fileName: null, fps, durationSeconds: prev.duration, startSeconds: 0, lengthSeconds: prev.duration };
@@ -2119,7 +2119,7 @@ class VSPanelUI {
         else {
             let v = parseFloat(value);
             if (isNaN(v)) {
-                this.fail(`VS panel: '${value}' is not a number.`);
+                this.fail(`MoviePanel: '${value}' is not a number.`);
                 return;
             }
             this.editDoc(d => {
@@ -2217,7 +2217,7 @@ class VSPanelUI {
         else if (key == 'in' || key == 'out') {
             let v = parseFloat(t.value);
             if (isNaN(v)) {
-                this.fail(`VS panel: '${t.value}' is not a number.`);
+                this.fail(`MoviePanel: '${t.value}' is not a number.`);
                 return;
             }
             this.editDoc(d => {
@@ -2351,7 +2351,7 @@ class VSPanelUI {
             let n = Math.min(120, Math.max(1, Math.round(parseFloat(value))));
             let input = this.fpsInput();
             if (!input || isNaN(n)) {
-                this.fail(isNaN(n) ? `VS panel: '${value}' is not a number.` : 'VS panel: Swarm has no Video FPS parameter to set.');
+                this.fail(isNaN(n) ? `MoviePanel: '${value}' is not a number.` : 'MoviePanel: Swarm has no Video FPS parameter to set.');
                 return;
             }
             input.value = `${n}`;
@@ -2385,7 +2385,7 @@ class VSPanelUI {
         else {
             let n = Math.round(parseFloat(value));
             if (isNaN(n)) {
-                this.fail(`VS panel: '${value}' is not a number.`);
+                this.fail(`MoviePanel: '${value}' is not a number.`);
                 return;
             }
             n = Math.min(4096, Math.max(32, n));
@@ -2393,7 +2393,7 @@ class VSPanelUI {
                 let mode = this.outMode ?? this.matchAspect(cur.width, cur.height, multiple);
                 let raw = this.dimsFor(mode, n);
                 if (!raw) {
-                    this.fail('VS panel: pick an Aspect Ratio first.');
+                    this.fail('MoviePanel: pick an Aspect Ratio first.');
                     return;
                 }
                 set(this.snapDims(raw.width, raw.height, multiple));
@@ -2436,7 +2436,7 @@ class VSPanelUI {
             doc = this.readDoc();
         }
         catch (e) {
-            this.root.innerHTML = `<div class="vsp-head"><span class="vsp-title">VS Panel</span><span class="vsp-warn">VideoStages' data could not be read: ${this.esc(e.message)}</span><span class="vsp-spacer"></span><button class="vsp-btn" data-close="1">Close (Esc)</button></div>`;
+            this.root.innerHTML = `<div class="vsp-head"><span class="vsp-title">MoviePanel</span><span class="vsp-warn">VideoStages' data could not be read: ${this.esc(e.message)}</span><span class="vsp-spacer"></span><button class="vsp-btn" data-close="1">Close (Esc)</button></div>`;
             this.wire();
             return;
         }
@@ -2449,7 +2449,7 @@ class VSPanelUI {
         let next = this.nextTemplate || (doc.clips.length ? 'next_clip' : 'first_clip');
         let clips = doc.clips.map((c, i) => (i ? this.joinRow(doc.clips[i - 1], i - 1) : '') + this.clipCard(c, i, doc)).join('');
         let left = this.cols.left || 330, mid = this.cols.mid || 640;
-        this.root.innerHTML = `<div class="vsp-head"><span class="vsp-title">VS Panel</span>`
+        this.root.innerHTML = `<div class="vsp-head"><span class="vsp-title">MoviePanel</span>`
             + `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle?.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>`
             + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button><button class="vsp-btn" data-act="workflow" title="Saves the project as a ComfyUI workflow with locked joins (node pack ComfyUI-H3-TimelineLongVideos) into the Comfy tab's Workflows bar">Save as Comfy workflow</button>`
             + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
@@ -2785,7 +2785,7 @@ class VSPanelUI {
 
     pickPicture(title = `Picture for Clip ${this.sel}`, onPick = path => this.setReference(this.sel, path)) {
         if (!this.proj.pictures.length) {
-            this.fail('VS panel: the project has no pictures yet (Pic Box "Use as reference", or Add… under Project pictures).');
+            this.fail('MoviePanel: the project has no pictures yet (Pic Box "Use as reference", or Add… under Project pictures).');
             return;
         }
         let pop = this.popup(`<span style="font-weight:600">${this.esc(title)}</span>`,`<div class="pb">${this.proj.pictures.map((p, i) => `<div class="vsp-lcard" data-i="${i}"><img data-pic="${this.esc(p)}" style="object-fit:contain"><div>${this.esc(this.baseName(p))}</div></div>`).join('')}</div>`);
@@ -2887,7 +2887,7 @@ class VSPanelUI {
         if (t.dataset.joinov) {
             let value = parseFloat(t.value);
             if (isNaN(value)) {
-                this.fail(`VS panel: '${t.value}' is not a number.`);
+                this.fail(`MoviePanel: '${t.value}' is not a number.`);
                 return;
             }
             this.editDoc(d => {
@@ -2900,7 +2900,7 @@ class VSPanelUI {
             let key = t.dataset.clipKey;
             let value = t.type == 'checkbox' ? t.checked : t.dataset.num ? parseFloat(t.value) : t.value;
             if (typeof value == 'number' && isNaN(value)) {
-                this.fail(`VS panel: '${t.value}' is not a number.`);
+                this.fail(`MoviePanel: '${t.value}' is not a number.`);
                 return;
             }
             if (key == 'customSteps') {
@@ -2925,7 +2925,7 @@ class VSPanelUI {
             let si = parseInt(t.dataset.stage), key = t.dataset.skey;
             let value = t.type == 'checkbox' ? t.checked : t.type == 'number' ? parseFloat(t.value) : t.value;
             if (typeof value == 'number' && isNaN(value)) {
-                this.fail(`VS panel: '${t.value}' is not a number.`);
+                this.fail(`MoviePanel: '${t.value}' is not a number.`);
                 return;
             }
             this.editDoc(d => {
@@ -2968,7 +2968,7 @@ class VSPanelUI {
             if (key == 'frame') {
                 value = Math.round(parseFloat(t.value));
                 if (isNaN(value)) {
-                    this.fail(`VS panel: '${t.value}' is not a number.`);
+                    this.fail(`MoviePanel: '${t.value}' is not a number.`);
                     return;
                 }
                 let max = this.keyframeMax(clip);
@@ -2989,7 +2989,7 @@ class VSPanelUI {
             let [si, ki] = t.dataset.kfs.split(':').map(n => parseInt(n));
             let value = parseFloat(t.value);
             if (isNaN(value)) {
-                this.fail(`VS panel: '${t.value}' is not a number.`);
+                this.fail(`MoviePanel: '${t.value}' is not a number.`);
                 return;
             }
             value = Math.min(1, Math.max(0, Math.round(value * 10) / 10));
@@ -3008,7 +3008,7 @@ class VSPanelUI {
             let [si, li] = t.dataset.lora.split(':').map(n => parseInt(n));
             let value = parseFloat(t.value);
             if (isNaN(value)) {
-                this.fail(`VS panel: '${t.value}' is not a number.`);
+                this.fail(`MoviePanel: '${t.value}' is not a number.`);
                 return;
             }
             this.editDoc(d => d.clips[this.sel].stages[si].loras[li].weight = value);
@@ -3141,7 +3141,7 @@ class VSPanelUI {
                 setTimeout(lookForLost, 500);
                 return;
             }
-            let failed = e => this.fail(`VS panel: the pictures could not be put back into VideoStages after the reload: ${e.message}`);
+            let failed = e => this.fail(`MoviePanel: the pictures could not be put back into VideoStages after the reload: ${e.message}`);
             try {
                 let before = this.heldMedia(this.readDoc());
                 if (before.length) {
@@ -3163,7 +3163,7 @@ class VSPanelUI {
             }
             let item = document.createElement('li');
             item.className = 'nav-item';
-            item.innerHTML = `<a class="nav-link vsp-openbtn" title="Open the VS panel (F8)">VS Panel</a>`;
+            item.innerHTML = `<a class="nav-link vsp-openbtn" title="Open the MoviePanel (F8)">MoviePanel</a>`;
             item.querySelector('a').addEventListener('click', e => {
                 e.preventDefault();
                 this.open();

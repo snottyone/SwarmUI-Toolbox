@@ -8,7 +8,7 @@ using System.IO;
 
 namespace ToolboxExtension;
 
-/// <summary>VS panel (a full-page panel over Swarm that edits VideoStages): project files and pictures. Projects are the H3 Prompt
+/// <summary>MoviePanel (a full-page panel over Swarm that edits VideoStages): project files and pictures. Projects are the H3 Prompt
 /// Builder's *.h3.json files, in the owner's folder (owner 2026-12-21: "YES!!! with pics (link to) and all"; 2026-12-22: "Keep project files").</summary>
 public static class VSPanel
 {
@@ -68,7 +68,7 @@ public static class VSPanel
     /// <summary>Error JSON.</summary>
     public static JObject Error(string text)
     {
-        return new JObject() { ["error"] = $"VS panel: {text}" };
+        return new JObject() { ["error"] = $"MoviePanel: {text}" };
     }
 
     /// <summary>The full path of a project name, or null for a name that is not a plain file name.</summary>
@@ -120,7 +120,7 @@ public static class VSPanel
     }
 
     /// <summary>API route: the project files, newest first.</summary>
-    [API.APIDescription("Lists the VS panel project files.", "\"folder\": \"...\", \"files\": [{\"name\": \"...\", \"modified\": \"...\", \"info\": {}}]")]
+    [API.APIDescription("Lists the MoviePanel project files.", "\"folder\": \"...\", \"files\": [{\"name\": \"...\", \"modified\": \"...\", \"info\": {}}]")]
     public static async Task<JObject> VSPanelProjects(Session session,
         [API.APIParameter("Also read each file: picture, note, clips, LoRAs, text.")] bool details = false)
     {
@@ -141,7 +141,7 @@ public static class VSPanel
     }
 
     /// <summary>API route: one project file's text.</summary>
-    [API.APIDescription("Reads a VS panel project file.", "\"name\": \"...\", \"data\": \"...\"")]
+    [API.APIDescription("Reads a MoviePanel project file.", "\"name\": \"...\", \"data\": \"...\"")]
     public static async Task<JObject> VSPanelOpen(Session session,
         [API.APIParameter("The file name, as listed.")] string name)
     {
@@ -161,7 +161,7 @@ public static class VSPanel
     }
 
     /// <summary>API route: write a project file (through a .tmp file, so a failed write never leaves half a file).</summary>
-    [API.APIDescription("Writes a VS panel project file.", "\"name\": \"...\"")]
+    [API.APIDescription("Writes a MoviePanel project file.", "\"name\": \"...\"")]
     public static async Task<JObject> VSPanelSave(Session session,
         [API.APIParameter("The file name; .h3.json is added when missing.")] string name,
         [API.APIParameter("The project as JSON text.")] string data)

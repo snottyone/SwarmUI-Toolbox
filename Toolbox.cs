@@ -49,11 +49,11 @@ public class Toolbox : Extension
     /// <inheritdoc/>
     public override void OnPreInit()
     {
-        // the H3 nodes for the VS panel's "Generate without VS"
+        // the H3 nodes for the MoviePanel's "Generate without VS"
         string nodes = Path.GetFullPath(Utilities.CombinePathWithAbsolute(Environment.CurrentDirectory, $"{FilePath}ComfyNodes"));
         if (!Directory.Exists(nodes))
         {
-            Logs.Error($"Toolbox: the folder {nodes} is missing - the VS panel's 'Generate without VS' will not work.");
+            Logs.Error($"Toolbox: the folder {nodes} is missing - the MoviePanel's 'Generate without VS' will not work.");
             return;
         }
         ComfyUISelfStartBackend.CustomNodePaths.Add(nodes);

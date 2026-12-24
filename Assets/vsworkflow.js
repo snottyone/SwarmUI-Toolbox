@@ -1,4 +1,4 @@
-/** VS Panel: "Save as Comfy workflow" (owner 2026-12-23: going from the panel to the ComfyUI workflow by hand "is horrible").
+/** MoviePanel: "Save as Comfy workflow" (owner 2026-12-23: going from the panel to the ComfyUI workflow by hand "is horrible").
  * Turns the open project into a ComfyUI workflow for the node pack ComfyUI-H3-TimelineLongVideos (locked joins: the end of a clip is
  * the fixed start of the next one). Only the pack's node names and fields are used here, none of its code.
  * What the workflow cannot do is never left out silently: collect() lists it and nothing is written. */

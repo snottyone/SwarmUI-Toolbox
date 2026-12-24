@@ -819,7 +819,7 @@ class PicBoxUI {
      * page reload they are lost - this puts the picture back in one click). Other references stay as they are.
      * Writes VideoStages' own data field (input_videostages), which the extension re-reads every 200 ms. */
     useAsReference(item) {
-        // owner 2026-12-22: "it sends the pic and me to the now open panel with the pic there" - the VS panel's rule decides where it goes
+        // owner 2026-12-22: "it sends the pic and me to the now open panel with the pic there" - the MoviePanel's rule decides where it goes
         if (typeof vsPanel != 'undefined') {
             vsPanel.useAsReference(item.path);
             return;
