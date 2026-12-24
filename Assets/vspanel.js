@@ -1547,12 +1547,54 @@ class VSPanelUI {
         if (!this.dataInput()?.value.includes(this.HELD)) {
             return false;
         }
+        this.testingMedia = true;
         try {
             mainGenHandler.getGenInput({}, {});
             return false;
         }
         catch (e) {
             return `${e?.message}`.includes('Reselect browser-local');
+        }
+        finally {
+            this.testingMedia = false;
+        }
+    }
+
+    /** VideoStages puts its "Reselect browser-local ..." on the screen whenever anything collects the page's settings, not only at Generate: other
+     * extensions do, and mediaLost here does (owner 2026-12-24, after a refresh: "the point would be to not get a fucking error popup").
+     * Held back while the panel can still put the pictures back; shown when it could not. */
+    holdMediaMessage() {
+        let show = window.showError, panel = this;
+        window.showError = function(message, ...rest) {
+            if (`${message}`.includes('Reselect browser-local VideoStages media')) {
+                if (panel.testingMedia) {
+                    return; // the panel's own test: never on the screen
+                }
+                if (!panel.mediaGone) {
+                    panel.testedData = null; // looked at within a second
+                    return;
+                }
+            }
+            return show.call(this, message, ...rest);
+        };
+    }
+
+    /** Once a second: data that VideoStages has not been tested with yet is tested, and lost pictures are put back at once. */
+    async lookForLost() {
+        await this.picturesReady();
+        let value = this.dataInput()?.value;
+        if (!value || value == this.testedData || this.lookingForLost || value.includes('"data:')) {
+            return;
+        }
+        this.lookingForLost = true;
+        try {
+            if (this.mediaLost()) {
+                await this.refillLost();
+            }
+            this.testedData = this.dataInput()?.value;
+        }
+        finally {
+            this.lookingForLost = false;
         }
     }
 
@@ -1575,6 +1617,7 @@ class VSPanelUI {
 
     /** Puts the pictures back until VideoStages' own test passes; after 8 tries its message comes up as before. */
     async refillLost() {
+        this.mediaGone = false;
         for (let i = 0; i < 8 && this.mediaLost(); i++) {
             if (i) {
                 await new Promise(r => setTimeout(r, 500));
@@ -1586,6 +1629,7 @@ class VSPanelUI {
             this.picturesSeen = null;
             await this.picturesReady();
         }
+        this.mediaGone = this.mediaLost();
     }
 
     /** Runs fillPictures, one at a time. Not in the first 3 s: for 2 s after a reload VideoStages puts its own saved data back over every change. */
@@ -3458,7 +3502,7 @@ class VSPanelUI {
                 return;
             }
             this.fillFrom = Date.now() + 3000;
-            setInterval(() => this.picturesReady(), 1000);
+            setInterval(() => this.lookForLost(), 1000);
         };
         lookForLost();
         setInterval(() => this.keepTick(), 1000);
@@ -3487,5 +3531,6 @@ class VSPanelUI {
 }
 
 let vsPanel = new VSPanelUI();
+vsPanel.holdMediaMessage(); // now, not at session start: others are quicker
 sessionReadyCallbacks.push(() => vsPanel.start());
 postParamBuildSteps.push(() => vsPanel.fieldsRebuilt());
