@@ -88,7 +88,7 @@ Object.assign(VSPanelUI.prototype, {
             delete clip[key];
         }
         let fields = this.proj.fields[doc.clips[i].id];
-        return { clip, fields: fields ? JSON.parse(JSON.stringify(fields)) : null, text: this.workflowText(i, doc) || '', start: i == 0 && this.startsWithPicture() };
+        return { clip, fields: fields ? JSON.parse(JSON.stringify(fields)) : null, text: this.workflowText(i, doc) || '', start: this.startsWithPicture(i, doc), crop: this.cropOf(i, doc) };
     },
 
     /** Two pieces with the same print are the same to the owner: order, ids and "not there / off / empty" do not count. */
@@ -187,6 +187,7 @@ Object.assign(VSPanelUI.prototype, {
         if (i == 0) {
             this.proj.startPicture = snap.start;
         }
+        (this.proj.starts ??= {})[clipId] = { on: !!snap.start, crop: snap.crop || null };
         t.view = take;
         this.writeDoc(doc);
         let f = snap.fields;
@@ -598,7 +599,7 @@ Object.assign(VSPanelUI.prototype, {
         let { clips: [c], files, negative, size, shift } = parts;
         c.lock = lock;
         c.length = VSWorkflow.newFrames(c.seconds, !lock) + lock;
-        c.start = !!snap.start && c.pictures.length > 0;
+        this.setStart(c, snap.start && !lock, snap.crop);
         if (before) {
             let b = before.info;
             if (b.width != size.width || b.height != size.height) {

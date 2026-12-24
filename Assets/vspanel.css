@@ -125,3 +125,14 @@
 #vsp .vsp-own.amber { outline: 2px solid #ffb000; outline-offset: 3px; border-radius: 6px; }
 #vsp .vsp-big .bm { flex: 1; min-height: 0; position: relative; }
 #vsp .vsp-big video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #111; }
+/* Choose part: the frame in the film's shape over the start picture */
+#vsp .vsp-startpart { display: flex; gap: 10px; align-items: center; }
+#vsp .vsp-crop { flex: 1; min-height: 0; margin: 12px; display: flex; align-items: center; justify-content: center; overflow: hidden; user-select: none; cursor: crosshair; }
+#vsp .vsp-crop .cp { position: relative; flex: none; overflow: hidden; }
+#vsp .vsp-crop img { display: block; width: 100%; height: 100%; }
+#vsp .vsp-crop .cf { position: absolute; outline: 2px solid #fff; box-shadow: 0 0 0 9999px #0009; cursor: move; }
+#vsp .vsp-crop .cf i { position: absolute; width: 16px; height: 16px; background: #fff; border: 1px solid #000; }
+#vsp .vsp-crop .cf i[data-c="00"] { left: 0; top: 0; cursor: nwse-resize; }
+#vsp .vsp-crop .cf i[data-c="10"] { right: 0; top: 0; cursor: nesw-resize; }
+#vsp .vsp-crop .cf i[data-c="01"] { left: 0; bottom: 0; cursor: nesw-resize; }
+#vsp .vsp-crop .cf i[data-c="11"] { right: 0; bottom: 0; cursor: nwse-resize; }

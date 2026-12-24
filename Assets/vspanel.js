@@ -105,7 +105,7 @@ class VSPanelUI {
     }
 
     freshProject() {
-        return { name: '', note: '', pictures: [], project_fields: {}, fields: {}, media: {}, dirty: false };
+        return { name: '', note: '', pictures: [], project_fields: {}, fields: {}, media: {}, starts: {}, dirty: false };
     }
 
     saveProj() {
@@ -847,6 +847,7 @@ class VSPanelUI {
         this.editDoc(d => d.clips.splice(index, 1));
         delete this.proj.fields[clip.id];
         delete this.proj.takes?.[clip.id];
+        delete this.proj.starts?.[clip.id];
         this.sel = Math.min(this.sel, Math.max(0, doc.clips.length - 2));
         this.markDirty();
         this.render();
@@ -1052,6 +1053,7 @@ class VSPanelUI {
             film: this.proj.film || '',
             run: this.proj.run || null,
             takes: doc.clips.map(c => this.proj.takes?.[c.id] || null),
+            starts: doc.clips.map(c => this.proj.starts?.[c.id] || null),
             clips: doc.clips.map(c => this.proj.fields[c.id] || { template: this.RAW, raw: this.clipBody(doc.clips.indexOf(c)) || '' }),
             videostages: vs,
             prompt: this.promptInput().value
@@ -1313,7 +1315,8 @@ class VSPanelUI {
                 }
             }
             let shown = clips.find(c => !c.video) || clips[0]; // a finished video may not say what it was made with
-            clips[0].start = !clips[0].video && this.startsWithPicture() && clips[0].pictures.length > 0;
+            let doc = this.readDoc();
+            clips.filter(c => !c.video).forEach(c => this.setStart(c, this.startsWithPicture(c.index, doc) && !this.isContinued(c.index, doc), this.cropOf(c.index, doc)));
             let workflow = VSWorkflow.film({ clips, files, pictures: await this.picturesToComfy(clips), width: size.width, height: size.height, shift, negative });
             this.close();
             // null = left out: VideoStages checks its data at every start and stops it over a picture it lost ("Reselect browser-local ...")
@@ -1355,6 +1358,10 @@ class VSPanelUI {
                 `Seeds: ${clips.map(c => c.seed).join(', ')}${randomSeed ? ' (Swarm is set to random, these are new)' : ''}`];
             if (size.width != wanted.width || size.height != wanted.height) {
                 notes.push(`Size: ${size.width} × ${size.height} instead of ${wanted.width} × ${wanted.height} (steps of 32)`);
+            }
+            let doc = this.readDoc(), starts = clips.map(c => c.index).filter(i => i > 0 && !this.isContinued(i, doc) && this.startsWithPicture(i, doc) || this.cropOf(i, doc));
+            if (starts.length) {
+                notes.push(`Not in the workflow: starting with the picture itself (Clip ${starts.join(', ')}), there it is only a reference`);
             }
             let ownLoras = [...document.getElementById('input_loras')?.selectedOptions || []].map(o => o.value).filter(v => v);
             if (ownLoras.length) {
@@ -1764,7 +1771,7 @@ class VSPanelUI {
             }
             return c;
         });
-        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, run: null, line: [], dirty: false };
+        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, run: null, line: [], dirty: false };
         try {
             if (file.videostages) {
                 let vs = file.videostages;
@@ -1804,6 +1811,9 @@ class VSPanelUI {
                 }
                 if (file.takes?.[i]) {
                     proj.takes[clip.id] = file.takes[i];
+                }
+                if (file.starts?.[i]) {
+                    proj.starts[clip.id] = file.starts[i];
                 }
             });
             if (file.run && proj.takes) {
@@ -2138,7 +2148,7 @@ class VSPanelUI {
             + `<div class="vsp-f"><label>Text encoder</label><select data-clip-key="h3TextEncoder">${this.opts([{ v: 'default', l: 'Default' }, { v: '8b', l: '8B' }, { v: '4b', l: '4B' }], clip.h3TextEncoder)}</select></div>`
             // as VideoStages: the first clip cannot be skipped (shown only to take a skip off again)
             + (i > 0 || clip.skipped ? `<div class="vsp-f chk" title="The video ends before this clip: this clip and all after it are left out, their settings stay"><input type="checkbox" id="vsp_skip" data-clip-key="skipped"${clip.skipped ? ' checked' : ''}><label for="vsp_skip">Skip from here on</label></div>` : '')
-            + (i == 0 ? `<div class="vsp-f chk" title="Generate without VS: the film's first frame is this clip's first picture, cut to the film's shape. Off: the picture is only a reference, H3 paints its own version."><input type="checkbox" id="vsp_startpic" data-startpic="1"${this.startsWithPicture() ? ' checked' : ''}><label for="vsp_startpic">Start with the picture itself</label></div>` : '')
+            + this.startHtml(clip, i)
             + `<div class="vsp-f chk"><input type="checkbox" id="vsp_seedvr" data-clip-key="useSeedVr"${clip.useSeedVr ? ' checked' : ''}><label for="vsp_seedvr">Use SeedVR</label></div>`
             + `<div class="vsp-f"><label>Step Method</label><select data-clip-key="customSteps">${this.opts([{ v: 'normal', l: 'Normal' }, { v: 'custom', l: 'Custom' }], clip.customSteps ? 'custom' : 'normal')}</select></div></div>`;
         return this.fold('clipset', 'Clip settings', `${clip.duration} s · ${clip.refFraming} · ${clip.customSteps ? 'custom' : 'normal'} steps`, inner);
@@ -2146,8 +2156,150 @@ class VSPanelUI {
 
     /** "Start with the picture itself" (on unless switched off in this project). Owner 2026-12-24: "we are nowhere NEAR the quality of august" -
      * the August films had the picture as their first frame, the panel's only as a reference that H3 paints anew. */
-    startsWithPicture() {
-        return this.proj.startPicture !== false;
+    startsWithPicture(i = 0, doc = null) {
+        return i == 0 ? this.proj.startPicture !== false : !!this.proj.starts?.[(doc || this.readDoc()).clips[i].id]?.on;
+    }
+
+    /** The project picture that is the clip's first reference, or null. */
+    firstPicture(clip) {
+        let ref = clip.references?.[0], name = ref?.kind == 'image' && ref.uploadedMedia?.fileName;
+        return name && this.proj.pictures.find(p => this.baseName(p) == name) || null;
+    }
+
+    /** The part of the first picture that clip i starts on: {picture, x, y, width, height} in the picture's pixels; null = the whole picture.
+     * It belongs to that picture: another one as the first makes it void. */
+    cropOf(i, doc) {
+        let clip = doc.clips[i], crop = this.proj.starts?.[clip.id]?.crop;
+        return crop && this.startsWithPicture(i, doc) && this.firstPicture(clip) == crop.picture ? JSON.parse(JSON.stringify(crop)) : null;
+    }
+
+    /** For VSWorkflow.film: whether clip c starts on its first picture, and on which part of it. */
+    setStart(c, on, crop) {
+        c.start = !!on && c.pictures.length > 0;
+        if (c.start && crop && this.baseName(crop.picture) == this.baseName(c.pictures[0])) {
+            c.crop = { x: crop.x, y: crop.y, width: crop.width, height: crop.height };
+        }
+    }
+
+    /** "Start with the picture itself" with its "Choose part": the first clip, and one after a cut or crossfade (owner 2026-12-24: a cut to a
+     * close-up came out of the text "simply not"; a clip that continues has the end of the clip before as its start). */
+    startHtml(clip, i) {
+        let doc = this.readDoc();
+        if (this.isContinued(i, doc)) {
+            return '';
+        }
+        let on = this.startsWithPicture(i, doc), crop = this.cropOf(i, doc), part = '';
+        if (on && this.firstPicture(clip)) {
+            part = `<div class="vsp-f full"><div class="vsp-startpart"><button class="vsp-btn small" data-cropstart="1" title="Drag a frame in the film's shape over the picture: the clip starts on that part">Choose part…</button>`
+                + `<span class="vsp-soft">${crop ? this.cropText(crop, this.filmSize(doc).size) : 'whole picture'}</span></div>`
+                + (i > 0 && this.proj.fields[clip.id]?.template == 'next_clip' ? `<div class="vsp-hint">The template next_clip calls the picture only a reference. first_clip tells H3 that the clip starts on it.</div>` : '') + `</div>`;
+        }
+        else if (on) {
+            part = `<div class="vsp-f full"><div class="vsp-hint">No picture in References yet.</div></div>`;
+        }
+        return `<div class="vsp-f chk" title="Generate without VS: ${i ? 'the clip' : 'the film'}'s first frame is this clip's first picture, cut to the film's shape. Off: the picture is only a reference, H3 paints its own version."><input type="checkbox" id="vsp_startpic" data-startpic="1"${on ? ' checked' : ''}><label for="vsp_startpic">Start with the picture itself</label></div>${part}`;
+    }
+
+    cropText(crop, size) {
+        let up = size.width / crop.width;
+        return `part ${crop.width} × ${crop.height}, ${up > 1.05 ? `enlarged ${up.toFixed(1)}×` : 'not enlarged'}`;
+    }
+
+    /** The first picture with a frame in the film's shape: inside it a drag moves it, at a corner it changes its size, outside it draws a new one. */
+    async chooseCrop() {
+        let proj = this.proj, doc = this.readDoc(), i = this.sel, clip = doc.clips[i], path = this.firstPicture(clip), size = this.filmSize(doc).size;
+        let old = this.cropOf(i, doc), img = new Image();
+        try {
+            img.src = await this.image(path);
+            await img.decode();
+        }
+        catch (e) {
+            this.fail(`MoviePanel: ${this.baseName(path)} cannot be shown: ${e.message}`);
+            return;
+        }
+        if (proj !== this.proj || this.readDoc().clips[this.sel]?.id != clip.id) {
+            return;
+        }
+        let W = img.naturalWidth, H = img.naturalHeight, ratio = size.width / size.height, most = Math.min(W, H * ratio), least = Math.min(64, most);
+        let pop = this.popup(`<span style="font-weight:600">Clip ${i} starts on this part</span><span class="vsp-soft">drag inside: move · corner: size · outside: new frame</span>`,
+            `<div class="vsp-crop"><div class="cp"><div class="cf"><i data-c="00"></i><i data-c="10"></i><i data-c="01"></i><i data-c="11"></i></div></div></div>`
+            + `<div class="ph"><button class="vsp-btn use">Use this part</button><button class="vsp-btn whole">Whole picture</button><span class="vsp-soft info"></span></div>`);
+        let view = pop.querySelector('.vsp-crop'), box = pop.querySelector('.cp'), frame = pop.querySelector('.cf');
+        img.draggable = false;
+        box.prepend(img);
+        let f = { x: 0, y: 0, w: 0 };
+        let set = (x, y, w) => {
+            f.w = Math.max(least, Math.min(most, w));
+            f.x = Math.max(0, Math.min(W - f.w, x));
+            f.y = Math.max(0, Math.min(H - f.w / ratio, y));
+            Object.assign(frame.style, { left: `${f.x / W * 100}%`, top: `${f.y / H * 100}%`, width: `${f.w / W * 100}%`, height: `${f.w / ratio / H * 100}%` });
+            pop.querySelector('.info').textContent = this.cropText(result(), size);
+        };
+        let result = () => {
+            let width = Math.round(f.w), height = Math.min(H, Math.round(f.w / ratio));
+            return { picture: path, x: Math.min(W - width, Math.round(f.x)), y: Math.min(H - height, Math.round(f.y)), width, height };
+        };
+        // from the fixed corner a to the mouse p, in the film's shape, never past the picture's edge
+        let span = (a, p) => {
+            let right = p.x >= a.x, down = p.y >= a.y;
+            let w = Math.max(Math.abs(p.x - a.x), Math.abs(p.y - a.y) * ratio);
+            w = Math.max(least, Math.min(w, right ? W - a.x : a.x, (down ? H - a.y : a.y) * ratio));
+            set(right ? a.x : a.x - w, down ? a.y : a.y - w / ratio, w);
+        };
+        view.addEventListener('mousedown', e => {
+            e.preventDefault();
+            if (e.button != 0) {
+                return;
+            }
+            let at = ev => {
+                let r = box.getBoundingClientRect();
+                return { x: Math.max(0, Math.min(W, (ev.clientX - r.left) / r.width * W)), y: Math.max(0, Math.min(H, (ev.clientY - r.top) / r.height * H)) };
+            };
+            let from = at(e), was = { ...f }, corner = e.target.dataset.c, go;
+            if (corner) {
+                let a = { x: corner[0] == '1' ? was.x : was.x + was.w, y: corner[1] == '1' ? was.y : was.y + was.w / ratio };
+                go = p => span(a, p);
+            }
+            else if (e.target == frame) {
+                go = p => set(was.x + p.x - from.x, was.y + p.y - from.y, was.w);
+            }
+            else {
+                go = p => span(from, p);
+            }
+            let moved = false;
+            let move = ev => {
+                moved = moved || Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) > 3; // a mere click changes nothing
+                if (moved) {
+                    go(at(ev));
+                }
+            };
+            let up = () => {
+                document.removeEventListener('mousemove', move);
+                document.removeEventListener('mouseup', up);
+            };
+            document.addEventListener('mousemove', move);
+            document.addEventListener('mouseup', up);
+        });
+        let fit = () => {
+            let s = Math.min(view.clientWidth / W, view.clientHeight / H);
+            Object.assign(box.style, { width: `${W * s}px`, height: `${H * s}px` });
+        };
+        new ResizeObserver(fit).observe(view);
+        fit();
+        let use = crop => {
+            pop.remove();
+            Object.assign((this.proj.starts ??= {})[clip.id] ??= { on: true }, { crop });
+            this.markDirty();
+            this.render(true);
+        };
+        pop.querySelector('.use').addEventListener('click', () => use(result()));
+        pop.querySelector('.whole').addEventListener('click', () => use(null));
+        if (old) {
+            set(old.x, old.y, old.width);
+        }
+        else {
+            set((W - most / 2) / 2, (H - most / 2 / ratio) / 2, most / 2);
+        }
     }
 
     /** VideoStages' rule (stagePanel.ts): a refine stage regenerates the frames of the stage before it - every stage from S1 on
@@ -3084,7 +3236,7 @@ class VSPanelUI {
             }
             return !!x;
         };
-        if (hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('delversion', name => this.deleteChip(name)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil()) || hit('livestop', () => this.liveStop(t.closest('[data-livestop]')))) {
+        if (hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('delversion', name => this.deleteChip(name)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil()) || hit('cropstart', () => this.chooseCrop()) || hit('livestop', () => this.liveStop(t.closest('[data-livestop]')))) {
             return;
         }
         if (t.matches('.vsp-pic img, .vsp-ref img')) {
@@ -3263,7 +3415,13 @@ class VSPanelUI {
             return;
         }
         if (t.dataset.startpic) {
-            this.proj.startPicture = t.checked;
+            let id = this.readDoc().clips[this.sel]?.id;
+            if (this.sel == 0) {
+                this.proj.startPicture = t.checked;
+            }
+            else {
+                ((this.proj.starts ??= {})[id] ??= { crop: null }).on = t.checked;
+            }
             this.markDirty();
             this.render(true);
             return;

@@ -204,7 +204,7 @@ class VSWorkflow {
             `Clip ${c.index}${k ? `: ${c.join}${c.fade || c.lock ? ` ${c.fade || c.lock} frames` : ''}` : ''}`,
             `${VSWorkflow.clipFrames(clips, k)} frames`, `${c.steps} steps`, `CFG ${c.cfg}`, `${c.sampler} + ${c.scheduler}`, `shift ${shift}`, `seed ${c.seed}`,
             name(c.model), c.loras.map(l => `LoRA ${name(l.name)} ${l.weight}`).join(', ') || 'no LoRA', ...(c.attention ? [`attention ${c.attention}`] : []), ...(c.sparse ? [`sparse attention ${c.sparse}`] : []),
-            ...(c.start ? ['starts with the picture itself'] : []), ...(files && c == first ? [`VAE ${name(files.vae)}`] : [])
+            ...(c.start ? [`starts with ${c.crop ? `a part of the picture (${c.crop.width} × ${c.crop.height} at ${c.crop.x}, ${c.crop.y})` : 'the picture itself'}`] : []), ...(files && c == first ? [`VAE ${name(files.vae)}`] : [])
         ].join(', '));
     }
 
@@ -247,15 +247,19 @@ class VSWorkflow {
                 model = once('BlockSparseAttention', { model, ...VSWorkflow.SPARSE[c.sparse] });
             }
             let inputs = { clip, vae, audio_vae: audioVae, prompt: c.text, width: o.width, height: o.height, length: VSWorkflow.clipFrames(o.clips, k), ref_image_size: 'match' };
+            let load = r => {
+                let image = once('LoadImage', { image: o.pictures[c.pictures[r]] });
+                return c.crop && r == 0 ? once('ImageCrop', Object.assign({ image }, c.crop)) : image;
+            };
             // cut to the film's shape first: H3's nodes would stretch it
-            let first = c.start ? once('ImageScale', { image: once('LoadImage', { image: o.pictures[c.pictures[0]] }), upscale_method: 'lanczos', width: o.width, height: o.height, crop: 'center' }) : null;
+            let first = c.start ? once('ImageScale', { image: load(0), upscale_method: 'lanczos', width: o.width, height: o.height, crop: 'center' }) : null;
             let positive;
             if (first && c.pictures.length == 1) {
                 // H3's own image-to-video form: the picture is the first frame, and <Picture 1> in the text means it
                 positive = add('MiniMaxH3ImageToVideo', { clip, vae, prompt: c.text, width: o.width, height: o.height, length: inputs.length, first_frame: first });
             }
             else {
-                c.pictures.forEach((p, r) => inputs[`ref_images.ref_image_${r}`] = once('LoadImage', { image: o.pictures[p] }));
+                c.pictures.forEach((p, r) => inputs[`ref_images.ref_image_${r}`] = load(r));
                 positive = add('MiniMaxH3ReferenceToVideo', inputs);
             }
             let latent = [positive[0], 1];
