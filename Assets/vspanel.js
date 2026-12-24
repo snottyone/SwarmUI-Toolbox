@@ -1619,6 +1619,29 @@ class VSPanelUI {
         };
     }
 
+    /** Swarm switches a group on when one of its fields changes, also when a script writes it: every edit in the panel ticked VideoStages again
+     * (owner 2026-12-24: "VS enabled itself again"). After a script's write the switch goes back to how it was; the switch itself still works. */
+    keepSwitch() {
+        for (let type of ['change', 'focus']) {
+            window.addEventListener(type, e => {
+                if (e.isTrusted || !e.target.closest?.('#input_group_content_videostages')) {
+                    return;
+                }
+                let toggle = document.getElementById('input_group_content_videostages_toggle');
+                if (!toggle || toggle.checked) {
+                    return;
+                }
+                // added now, it runs after Swarm's own listener on the field
+                e.target.addEventListener(type, () => {
+                    if (toggle.checked) {
+                        toggle.checked = false;
+                        doToggleGroup('input_group_content_videostages');
+                    }
+                }, { once: true });
+            }, true);
+        }
+    }
+
     /** Once a second: data that VideoStages has not been tested with yet is tested, and lost pictures are put back at once. */
     async lookForLost() {
         await this.picturesReady();
@@ -3577,5 +3600,6 @@ class VSPanelUI {
 
 let vsPanel = new VSPanelUI();
 vsPanel.holdMediaMessage(); // now, not at session start: others are quicker
+vsPanel.keepSwitch();
 sessionReadyCallbacks.push(() => vsPanel.start());
 postParamBuildSteps.push(() => vsPanel.fieldsRebuilt());
