@@ -62,7 +62,8 @@ class VSWorkflow {
             if ((clip.h3ReferenceImageSize || 'match') != 'match') bad(`the reference image size '${clip.h3ReferenceImageSize}'`);
             if ((clip.refFraming || 'crop') != 'crop') bad(`the reference framing '${clip.refFraming}'`);
             if (Number(stage.h3AttentionWindowSeconds || 0) > 0) bad('an attention window');
-            if (stage.useSparseAttentionEnabled && (stage.useSparseAttention || 'None') != 'None') bad(`sparse attention (${stage.useSparseAttention})`);
+            let sparse = stage.useSparseAttentionEnabled && (stage.useSparseAttention || 'None') != 'None' ? stage.useSparseAttention : null;
+            if (sparse && !(own && VSWorkflow.SPARSE[sparse])) bad(`sparse attention (${sparse})`);
             if (parts.segs.some(s => s.kind == 'videoclip' && s.idx == i && s.win !== null)) bad('texts for parts of the clip');
             let join = previous ? previous.boundaryOut || 'cut' : null;
             if (join && join != 'continue' && join != 'cut' && !(own && join == 'crossfade')) {
@@ -90,7 +91,7 @@ class VSWorkflow {
             clips.push({
                 index: i, text: body || '', pictures, seconds: Number(clip.duration), model: stage.model,
                 loras: (stage.loras || []).filter(l => l.name && l.name != 'None').map(l => ({ name: l.name, weight: Number(l.weight ?? 1) })),
-                attention: stage.modelAttentionBackendEnabled ? stage.modelAttentionBackend : null,
+                attention: stage.modelAttentionBackendEnabled ? stage.modelAttentionBackend : null, sparse,
                 steps: Number(stage.steps), cfg: Number(stage.cfgScale), sampler: stage.sampler, scheduler: stage.scheduler,
                 seed: seed + 42 + firstId + si, // VideoStages' VideoSamplerSeed.cs
                 // locked frames taken over from the clip before; 0 = a cut, the pack then starts the clip afresh
@@ -139,6 +140,13 @@ class VSWorkflow {
         return { files, problems };
     }
 
+    /** Swarm's "Use Sparse Attention" as its own ComfyUI node, with Swarm's values (WorkflowGeneratorSteps.cs). */
+    static SPARSE = {
+        sol: { start_percent: 0.2, end_percent: 1, extra_tokens: 256, selection: 'sol-attn', 'selection.tau': 1.3 },
+        topk: { start_percent: 0.2, end_percent: 1, extra_tokens: 256, selection: 'sla', 'selection.keep_percent': 15 },
+        vsa: { start_percent: 0, end_percent: 1, extra_tokens: 0, selection: 'vsa', 'selection.keep_percent': 10 }
+    };
+
     /** Frames of the whole clip, the ones taken over from the clip before included. */
     static clipFrames(clips, k) {
         let first = k == 0 || !clips[k].lock;
@@ -169,7 +177,7 @@ class VSWorkflow {
         return clips.map((c, k) => [
             `Clip ${c.index}${k ? `: ${c.join}${c.fade || c.lock ? ` ${c.fade || c.lock} frames` : ''}` : ''}`,
             `${VSWorkflow.clipFrames(clips, k)} frames`, `${c.steps} steps`, `CFG ${c.cfg}`, `${c.sampler} + ${c.scheduler}`, `shift ${shift}`, `seed ${c.seed}`,
-            name(c.model), c.loras.map(l => `LoRA ${name(l.name)} ${l.weight}`).join(', ') || 'no LoRA', ...(c.attention ? [`attention ${c.attention}`] : [])
+            name(c.model), c.loras.map(l => `LoRA ${name(l.name)} ${l.weight}`).join(', ') || 'no LoRA', ...(c.attention ? [`attention ${c.attention}`] : []), ...(c.sparse ? [`sparse attention ${c.sparse}`] : [])
         ].join(', '));
     }
 
@@ -195,6 +203,9 @@ class VSWorkflow {
             }
             if (c.attention) {
                 model = once('ModelAttentionBackend', { model, attention: c.attention });
+            }
+            if (c.sparse) {
+                model = once('BlockSparseAttention', { model, ...VSWorkflow.SPARSE[c.sparse] });
             }
             let inputs = { clip, vae, audio_vae: audioVae, prompt: c.text, width: o.width, height: o.height, length: VSWorkflow.clipFrames(o.clips, k), ref_image_size: 'match' };
             c.pictures.forEach((p, r) => inputs[`ref_images.ref_image_${r}`] = once('LoadImage', { image: o.pictures[p] }));
