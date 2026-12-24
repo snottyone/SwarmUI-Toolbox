@@ -1,4 +1,4 @@
 For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
 integrated_multimodal_description: {style=Cinematic} {shot} [Shot 1] {angle}. {camera} {action}
-overall_soundscape: {sound}
+overall_soundscape: {sound=N/A}
 non_diegetic_music: {music=N/A}
