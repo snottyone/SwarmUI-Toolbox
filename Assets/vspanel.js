@@ -200,6 +200,44 @@ class VSPanelUI {
             (c.stages || []).map(s => [`${s.model}`, `${s.steps}`, `${s.cfgScale}`, `${s.sampler}`, `${s.scheduler}`, (s.loras || []).map(l => `${l.name}`)])])]);
     }
 
+    /** Puts every single setting of 'good' (size, clip and stage settings, LoRA and keyframe strengths) into 'doc', the same version of the
+     * project by versionOf. Returns the names of those that were different. Owner 2026-12-24: "it threw out the set sol on reload". */
+    putSettings(doc, good) {
+        let changed = [];
+        let single = v => v === null || typeof v != 'object';
+        let same = (a, b) => (a || b ? `${a}` == `${b}` : true); // not there, false, 0 and '' are the same
+        let copy = (to, from, skip = []) => {
+            for (let key of new Set([...Object.keys(to), ...Object.keys(from)])) {
+                if (skip.includes(key) || !single(to[key]) || !single(from[key]) || same(to[key], from[key])) {
+                    continue;
+                }
+                changed.push(key);
+                if (from[key] === undefined) {
+                    delete to[key];
+                }
+                else {
+                    to[key] = from[key];
+                }
+            }
+        };
+        copy(doc, good, ['schemaVersion']);
+        doc.clips.forEach((clip, i) => {
+            let from = good.clips[i];
+            copy(clip, from, ['id']);
+            (clip.stages || []).forEach((stage, si) => {
+                let old = from.stages[si];
+                copy(stage, old, ['id']);
+                (stage.loras || []).forEach((lora, li) => copy(lora, old.loras[li]));
+                let strengths = old.keyframeStrengths || [];
+                if (strengths.length && JSON.stringify(stage.keyframeStrengths || []) != JSON.stringify(strengths)) {
+                    changed.push('keyframeStrengths');
+                    stage.keyframeStrengths = strengths;
+                }
+            });
+        });
+        return changed;
+    }
+
     /** The prompt on the page with the clip texts of 'prompt'; the text before the first clip stays as it is. */
     putClipTexts(prompt) {
         let parts = this.splitPrompt(this.promptInput().value);
@@ -262,6 +300,7 @@ class VSPanelUI {
                 await this.checkLoaded();
                 this.keptEl = this.dataInput();
                 this.keptPromptEl = this.promptInput();
+                this.kept = { data: this.keptEl.value, prompt: this.keptPromptEl.value }; // Swarm may build its fields anew before the next look
                 this.keepReady = true;
                 return;
             }
@@ -297,6 +336,12 @@ class VSPanelUI {
         }
         let was = this.readDoc(), wasPrompt = this.promptInput().value;
         if (this.versionOf(was, wasPrompt) == this.versionOf(copy.videostages, copy.prompt)) {
+            if (this.putSettings(was, copy.videostages).length) {
+                this.writeDoc(was);
+                if (this.isOpen()) {
+                    this.render();
+                }
+            }
             return;
         }
         let problems = [], after = copy.videostages.clips.length;
