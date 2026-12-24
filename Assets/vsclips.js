@@ -289,7 +289,7 @@ Object.assign(VSPanelUI.prototype, {
         let chips = versions.map(v => {
             let running = run?.version == v.version, pick = t.pick == v.version && v.done;
             let under = running ? 'running…' : v.info?.video ? 'finished video' : v.done ? (v.minutes === undefined ? '' : `${v.minutes} min`) : 'stopped';
-            return `<div class="vsp-take${t.view == v.version ? ' on' : ''}${running ? ' runs' : ''}" data-take="${v.version}" title="${v.done ? 'Shows its prompt and settings and plays it' : 'Shows its prompt and settings'}">`
+            return `<div class="vsp-take${t.view == v.version ? ' on' : ''}${running ? ' runs' : ''}" data-take="${v.version}" title="${v.done ? 'Shows its prompt and settings and plays it' : 'Shows its prompt and settings'}">${running ? '' : `<span class="vsp-x" data-delversion="${v.version}" title="Delete this version">✕</span>`}`
                 + (v.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="">` : '<div class="noimg"></div>') + `<div>${this.shortName(v.version)}${pick ? ' ✓' : ''}</div><small>${under}</small></div>`;
         });
         if (versions.length || t.drafts.length > 1) {
@@ -816,6 +816,14 @@ Object.assign(VSPanelUI.prototype, {
         t.drafts = t.drafts.filter(d => d.id != id);
         this.markDirty();
         this.render(true);
+    },
+
+    /** ✕ on a version in the row; the button over the player does the same (owner 2026-12-24: "the delete button needs to move, or do two"). */
+    async deleteChip(name) {
+        let id = this.readDoc().clips[this.sel].id, v = this.version(id, name);
+        if (v) {
+            await this.deleteVersion(id, v);
+        }
     },
 
     async deleteVersion(clipId, v) {

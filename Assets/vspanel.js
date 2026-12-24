@@ -3078,7 +3078,7 @@ class VSPanelUI {
             }
             return !!x;
         };
-        if (hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil())) {
+        if (hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('delversion', name => this.deleteChip(name)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil())) {
             return;
         }
         if (t.matches('.vsp-pic img, .vsp-ref img')) {
