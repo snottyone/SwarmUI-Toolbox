@@ -147,5 +147,5 @@
 #vsp .vsp-crop .cf i[data-c="10"] { right: 0; top: 0; cursor: nesw-resize; }
 #vsp .vsp-crop .cf i[data-c="01"] { left: 0; bottom: 0; cursor: nesw-resize; }
 #vsp .vsp-crop .cf i[data-c="11"] { right: 0; bottom: 0; cursor: nwse-resize; }
-#vsp .vsp-big .vsp-wait { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; color: #aaa; }
+#vsp .vsp-big .vsp-wait { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; padding: 20px; text-align: center; font-size: 15px; color: #ddd; background: #111; }
 #vsp .vsp-film { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--background-panel, #202020); font-size: 12px; }
