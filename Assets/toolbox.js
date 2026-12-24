@@ -499,10 +499,9 @@ class ToolboxUI {
     /** Deletes the image, exactly as Swarm's own Delete button does (its 'are you sure' question included; Shift skips it, as in Swarm). */
     static deleteImage() {
         let target = ToolboxUI.targetImage();
-        if (!target.src) {
+        if (!target.src || target.src.startsWith('data:')) {
             return;
         }
-        // none for a picture that is not saved, but a kept clip of the MoviePanel has one
         let def = buttonsForImage(getImageFullSrc(target.src), target.src, target.metadata, !target.full).find(b => b.label == 'Delete');
         if (def) {
             def.onclick(null);

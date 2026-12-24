@@ -671,7 +671,7 @@ Object.assign(VSPanelUI.prototype, {
     },
 
     /** Through Swarm's own Generate, only with the finished workflow in place of the page's settings. keep = Swarm saves the video (the film does,
-     * a single clip is only shown: it is kept in its folder). kept = 'film/clip/version' of a single clip, for the Delete button under Swarm's preview. */
+     * a single clip is only shown: it is kept in its folder). kept = 'film/clip/version' of a single clip, for the moving preview in the panel. */
     toSwarm(workflow, clips, { width, height, shift, files, keep, kept }) {
         // null = left out: VideoStages checks its data at every start and stops it over a picture it lost ("Reselect browser-local ...")
         mainGenHandler.doGenerate({ videostages: null }, {}, input => {
@@ -951,18 +951,15 @@ Object.assign(VSPanelUI.prototype, {
         }
     },
 
-    /** True = deleted. */
     async deleteVersion(clipId, v) {
         let i = this.readDoc().clips.findIndex(c => c.id == clipId), t = this.takesOf(clipId);
         // owner 2026-12-24: the prompt in the fields must not go with a stopped run that is deleted
         let what = t.view == v.version ? 'Its prompt and settings stay in the fields as a [next].' : 'Its video, prompt and settings are gone then.';
         if (!confirm(`Delete ${this.shortName(v.version)} of Clip ${i} for good? ${what}`)) {
-            return false;
+            return;
         }
-        let deleted = false;
         try {
             await this.request('VSPanelClipDelete', { film: this.proj.film, clip: t.key, version: v.version });
-            deleted = true;
             this.closeBig();
             await this.loadVersions();
             if (t.pick == v.version) {
@@ -979,22 +976,6 @@ Object.assign(VSPanelUI.prototype, {
             this.fail(e.message);
         }
         this.render(true);
-        return deleted;
-    },
-
-    // ---------- Delete under Swarm's own preview (owner 2026-12-24: "the clips are NOT outside swarm, i have them in the preview pane? i COULD delete them there") ----------
-
-    /** Swarm shows no Delete for something it has not saved. For a kept clip there is one now, and the Toolbox's Delete key uses it too. */
-    hookPreviewDelete() {
-        let original = buttonsForImage, panel = this;
-        buttonsForImage = function(fullsrc, src, metadata, ...rest) {
-            let buttons = original(fullsrc, src, metadata, ...rest);
-            let kept = `${src}`.startsWith('data:video') ? panel.keptOf(metadata) : null; // the moving preview of a running one is a data:image
-            if (kept && !buttons.some(b => b.label == 'Delete')) {
-                buttons.push({ label: 'Delete', title: 'Deletes this kept clip of the MoviePanel for good', onclick: () => panel.deleteShown(kept, src) });
-            }
-            return buttons;
-        };
     },
 
     /** Which kept clip a video in Swarm's preview is: [film, clip, version], or null. */
@@ -1004,43 +985,6 @@ Object.assign(VSPanelUI.prototype, {
         }
         let kept = JSON.parse(metadata).sui_extra_data?.movie_clip?.split('/');
         return kept?.length == 3 ? kept : null;
-    },
-
-    async deleteShown([film, clip, version], src) {
-        try {
-            let v = (await this.request('VSPanelClipList', { film })).clips[clip]?.find(x => x.version == version);
-            if (v) { // else it was deleted in the panel, and only the picture here is left
-                if (film == this.proj.film) {
-                    await this.loadVersions();
-                }
-                let clipId = film == this.proj.film && this.readDoc().clips.find(c => this.proj.takes?.[c.id]?.key == clip)?.id;
-                if (clipId) {
-                    if (!await this.deleteVersion(clipId, v)) {
-                        return;
-                    }
-                }
-                else { // its project is not open, or the clip is no longer in it
-                    if (!confirm(`Delete this clip (${this.shortName(version)}) for good? Its video, prompt and settings are gone then.`)) {
-                        return;
-                    }
-                    await this.request('VSPanelClipDelete', { film, clip, version });
-                }
-            }
-            if (currentImgSrc == src) {
-                let behavior = getUserSetting('ui.deleteimagebehavior', 'next'), next = behavior == 'next', open = imageFullView.isOpen();
-                if (behavior == 'nothing' || !(shiftToNextImagePreview(next, open) || shiftToNextImagePreview(!next, open))) {
-                    imageFullView.close();
-                }
-            }
-            // compared, not searched for: the whole video is in there
-            [...document.getElementById('current_image_batch').querySelectorAll('.image-block')].filter(b => b.dataset.src == src).forEach(b => removeImageBlockFromBatch(b));
-            if (currentImgSrc == src) {
-                setCurrentImage(null);
-            }
-        }
-        catch (e) {
-            this.fail(`MoviePanel: the clip was not deleted: ${e.message}`);
-        }
     },
 
     // ---------- looking at a version ----------
@@ -1131,6 +1075,5 @@ Object.assign(VSPanelUI.prototype, {
 });
 
 sessionReadyCallbacks.push(() => {
-    vsPanel.hookPreviewDelete();
     vsPanel.hookLive();
 });
