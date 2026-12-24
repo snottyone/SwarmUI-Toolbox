@@ -106,7 +106,7 @@ class VSPanelUI {
     }
 
     freshProject() {
-        return { name: '', note: '', pictures: [], project_fields: {}, fields: {}, media: {}, starts: {}, seeds: {}, enabled: {}, dirty: false };
+        return { name: '', note: '', pictures: [], project_fields: {}, fields: {}, media: {}, starts: {}, seeds: {}, enabled: {}, approved: {}, dirty: false };
     }
 
     saveProj() {
@@ -877,6 +877,7 @@ class VSPanelUI {
         delete this.proj.starts?.[clip.id];
         delete this.proj.seeds?.[clip.id];
         delete this.proj.enabled?.[clip.id];
+        delete this.proj.approved?.[clip.id];
         this.sel = Math.min(this.sel, Math.max(0, doc.clips.length - 2));
         this.markDirty();
         this.render();
@@ -1086,6 +1087,7 @@ class VSPanelUI {
             starts: doc.clips.map(c => this.proj.starts?.[c.id] || null),
             seeds: doc.clips.map(c => this.proj.seeds?.[c.id] || null),
             enabled: doc.clips.map(c => !!this.proj.enabled?.[c.id]),
+            approved: doc.clips.map(c => !!this.proj.approved?.[c.id]),
             clips: doc.clips.map(c => this.proj.fields[c.id] || { template: this.RAW, raw: this.clipBody(doc.clips.indexOf(c)) || '' }),
             videostages: vs,
             prompt: this.promptInput().value
@@ -1800,7 +1802,7 @@ class VSPanelUI {
             }
             return c;
         });
-        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, perClip: file.per_clip === true, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, seeds: {}, enabled: {}, run: null, line: [], dirty: false };
+        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, perClip: file.per_clip === true, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, seeds: {}, enabled: {}, approved: {}, run: null, line: [], dirty: false };
         try {
             if (file.videostages) {
                 let vs = file.videostages;
@@ -1849,6 +1851,9 @@ class VSPanelUI {
                 }
                 if (file.enabled?.[i]) {
                     proj.enabled[clip.id] = true;
+                }
+                if (file.approved?.[i]) {
+                    proj.approved[clip.id] = true;
                 }
             });
             if (file.run && proj.takes) {
@@ -3280,7 +3285,7 @@ class VSPanelUI {
             }
             return !!x;
         };
-        if (hit('enclip', id => this.toggleEnabled(id)) || hit('seedlock', id => this.lockSeed(id)) || hit('seedroll', id => this.rollSeed(id)) || hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('delversion', name => this.deleteChip(name)) || hit('playversion', name => this.playChip(name)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil()) || hit('cropstart', () => this.chooseCrop()) || hit('livestop', () => this.liveStop(t.closest('[data-livestop]')))) {
+        if (hit('approve', id => this.toggleApproved(id)) || hit('enclip', id => this.toggleEnabled(id)) || hit('seedlock', id => this.lockSeed(id)) || hit('seedroll', id => this.rollSeed(id)) || hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('delversion', name => this.deleteChip(name)) || hit('playversion', name => this.playChip(name)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil()) || hit('cropstart', () => this.chooseCrop()) || hit('livestop', () => this.liveStop(t.closest('[data-livestop]')))) {
             return;
         }
         if (t.matches('.vsp-pic img, .vsp-ref img')) {

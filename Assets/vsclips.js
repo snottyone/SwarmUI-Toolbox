@@ -376,7 +376,7 @@ Object.assign(VSPanelUI.prototype, {
         return (chips.length ? `<div class="vsp-takes">${chips.join('')}</div>` : '')
             + (why ? `<div class="vsp-warn">⚠ ${this.shortName(t.pick)} ${film.video ? '' : 'is outdated: '}${this.esc(why)}.</div>` : '')
             + (film?.video ? `<div class="vsp-hint">${this.shortName(t.pick)} ✓ ${this.esc(this.videoLine(film, doc))}</div>` : '')
-            + `<div class="vsp-takeact"><button class="vsp-btn em" data-redo="${i}">${VSWorkflow.isVideo(clip) ? 'Use this video' : versions.some(v => v.done) ? 'Redo this clip' : 'Make this clip'}</button>${VSWorkflow.isVideo(clip) ? '' : this.seedHtml(clip.id)}`
+            + `<div class="vsp-takeact"><button class="vsp-btn em" data-redo="${i}">${VSWorkflow.isVideo(clip) ? 'Use this video' : versions.some(v => v.done) ? 'Redo this clip' : 'Make this clip'}</button>${VSWorkflow.isVideo(clip) ? '' : this.seedHtml(clip.id) + this.approveHtml(clip)}`
             + (pencil ? `<button class="vsp-btn" data-pencil="1" title="Prepare the next prompt while this one is running">✎</button><span class="vsp-soft">${this.shortName(run.version)} is running, its fields are locked</span>` : '')
             + (run && !pencil && !this.isVersion(t.view) ? `<span class="vsp-amber">✎ next prompt, ${this.shortName(run.version)} is running</span>` : '') + `</div>`
             + (run && (t.view == run.version || !this.isVersion(t.view)) ? '<div data-livespot="1"></div>' : '');
@@ -491,6 +491,10 @@ Object.assign(VSPanelUI.prototype, {
                 this.fail(`MoviePanel: Clip ${i} is skipped, it is not made.`);
                 return;
             }
+            if (this.isApproved(clip.id)) {
+                this.fail(`MoviePanel: Clip ${i} is approved, it is not made again. Click "Approved" to take the approval off first.`);
+                return;
+            }
             if (VSWorkflow.isVideo(clip)) { // nothing to make, so it does not wait and the panel stays open
                 let v = await this.takeSource(i);
                 this.render(true);
@@ -513,6 +517,39 @@ Object.assign(VSPanelUI.prototype, {
         }
     },
 
+    // ---------- Approve, as in the Comfy timeline (owner 2026-12-24: "why is there no \"approved\""): the clip is done. No Make button touches it,
+    // and its seed is locked to the approved version's. ----------
+
+    /** Approved, and its ticked version is still there. */
+    isApproved(clipId) {
+        return !!this.proj.approved?.[clipId] && !!this.picked(clipId);
+    },
+
+    toggleApproved(clipId) {
+        let on = this.proj.approved ??= {}, i = this.readDoc().clips.findIndex(c => c.id == clipId);
+        if (this.isApproved(clipId)) {
+            delete on[clipId];
+        }
+        else {
+            let v = this.picked(clipId), seed = v?.info?.made?.seed;
+            if (!v) {
+                this.fail(`MoviePanel: Clip ${i} has no finished version to approve.`);
+                return;
+            }
+            on[clipId] = true;
+            if (seed >= 0) {
+                (this.proj.seeds ??= {})[clipId] = { seed, lock: true };
+            }
+        }
+        this.markDirty();
+        this.render(true);
+    },
+
+    approveHtml(clip) {
+        let on = this.isApproved(clip.id), v = this.picked(clip.id);
+        return `<button class="vsp-btn${on ? ' approved' : ''}" data-approve="${clip.id}" title="${on ? 'Approved: no Make button makes this clip again. Click to take the approval off' : v ? `Approves ${this.shortName(v.version)} (the ticked version): no Make button makes this clip again, and its seed is locked` : 'Needs a finished version'}">${on ? 'Approved ✓' : 'Approve'}</button>`;
+    },
+
     // ---------- Enabled / Disabled, as in the Comfy timeline (owner 2026-12-24: "you cut the enable,disable, why would you do that"; "TWO CLIPS /
     // esepically the CONTINUE ones i'm now doing") ----------
 
@@ -529,6 +566,9 @@ Object.assign(VSPanelUI.prototype, {
     },
 
     enabledHtml(clip) {
+        if (this.isApproved(clip.id)) {
+            return `<span class="vsp-en approved" data-approve="${clip.id}" title="Approved: no Make button makes this clip again. Click to take the approval off">Approved</span>`;
+        }
         let on = !!this.proj.enabled?.[clip.id];
         return `<span class="vsp-en${on ? ' on' : ''}" data-enclip="${clip.id}" title="${on ? 'Enabled: Make enabled clips makes a new version of this clip. Click to switch off' : 'Disabled: Make enabled clips leaves this clip alone. Click to switch on'}">${on ? 'Enabled' : 'Disabled'}</span>`;
     },
@@ -543,7 +583,7 @@ Object.assign(VSPanelUI.prototype, {
             let doc = this.readDoc(), clips = this.filmClips(doc), entries = [], wrong = [];
             this.syncTakes(doc);
             clips.forEach((clip, i) => {
-                if (!this.proj.enabled?.[clip.id] || VSWorkflow.isVideo(clip)) {
+                if (!this.proj.enabled?.[clip.id] || VSWorkflow.isVideo(clip) || this.isApproved(clip.id)) {
                     return;
                 }
                 let before = clips[i - 1];
@@ -577,6 +617,9 @@ Object.assign(VSPanelUI.prototype, {
             let doc = this.readDoc(), clips = this.filmClips(doc), anew = new Set(), entries = [], wrong = [];
             this.syncTakes(doc);
             clips.forEach((clip, i) => {
+                if (this.isApproved(clip.id)) {
+                    return;
+                }
                 let t = this.takesOf(clip.id), picked = this.picked(clip.id);
                 if (this.isRunning(clip.id) || this.isWaiting(clip.id)) {
                     anew.add(i);
