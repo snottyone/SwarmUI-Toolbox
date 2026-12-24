@@ -875,6 +875,51 @@ Object.assign(VSPanelUI.prototype, {
         }
     },
 
+    /** The prompt fields of another clip into the selected one, as a new [next] (owner 2026-12-24: "just the pmpt filds"). The clip keeps its
+     * template; pictures, LoRAs, length and stages stay. A clip without fields gives its text. */
+    copyPrompt(from) {
+        let doc = this.readDoc(), i = this.sel, clip = doc.clips[i], source = this.proj.fields[doc.clips[from].id], f = this.proj.fields[clip.id];
+        let body = this.clipBody(from) ?? '', made;
+        if (!source || source.template == this.RAW) {
+            made = { template: this.RAW, values: { ...(f?.values || {}) }, raw: source ? source.raw || '' : body };
+        }
+        else {
+            // a clip that is only text has no template to keep: the one for its place
+            let template = f && f.template != this.RAW ? f.template : source.template == 'first_clip' && i > 0 ? 'next_clip' : source.template == 'next_clip' && i == 0 ? 'first_clip' : source.template;
+            made = this.newFields(template, null);
+            Object.assign(made.values, f?.values || {});
+            let names = t => this.fieldsOf(this.templates[t] || '').filter(x => !x.project).flatMap(x => x.kind == 'camera' ? ['camera', 'camera_of', 'amplitude', 'speed'] : [x.name]);
+            let has = new Set(names(template));
+            for (let name of names(source.template)) {
+                if (has.has(name)) {
+                    made.values[name] = source.values?.[name] ?? '';
+                }
+            }
+            if (body && body != this.renderClip(source, this.isContinued(from, doc)).trim()) {
+                this.fail(`MoviePanel: Clip ${from}'s prompt was changed outside the panel. Its fields were copied, not that text.`);
+            }
+        }
+        let t = this.takesOf(clip.id), old = t.drafts.find(d => d.id == t.view);
+        if (old && this.promptTouched(i, f)) { // a version in the fields stays by itself
+            old.snap = this.snapOf(i, doc);
+            let id = this.newKey('n');
+            t.drafts.push({ id, snap: null });
+            t.view = id;
+        }
+        this.proj.fields[clip.id] = made;
+        this.writeClip(i);
+        this.render(true);
+    },
+
+    /** Has anything been written into this clip's prompt, or is it as "+ Add clip" made it? */
+    promptTouched(i, f) {
+        if (!f || f.template == this.RAW) {
+            return !!(f ? f.raw : this.clipBody(i))?.trim();
+        }
+        let fresh = this.newFields(f.template, null).values;
+        return Object.keys(f.values || {}).some(k => !this.CARRIED.includes(k) && (f.values[k] || '') != (fresh[k] || ''));
+    },
+
     async deleteDraft(id) {
         let clip = this.readDoc().clips[this.sel], t = this.takesOf(clip.id);
         if (!confirm(`Throw away this prepared prompt of Clip ${this.sel}?`)) {
@@ -907,7 +952,9 @@ Object.assign(VSPanelUI.prototype, {
     /** True = deleted. */
     async deleteVersion(clipId, v) {
         let i = this.readDoc().clips.findIndex(c => c.id == clipId), t = this.takesOf(clipId);
-        if (!confirm(`Delete ${this.shortName(v.version)} of Clip ${i} for good? Its video, prompt and settings are gone then.`)) {
+        // owner 2026-12-24: the prompt in the fields must not go with a stopped run that is deleted
+        let what = t.view == v.version ? 'Its prompt and settings stay in the fields as a [next].' : 'Its video, prompt and settings are gone then.';
+        if (!confirm(`Delete ${this.shortName(v.version)} of Clip ${i} for good? ${what}`)) {
             return false;
         }
         let deleted = false;
@@ -919,15 +966,10 @@ Object.assign(VSPanelUI.prototype, {
             if (t.pick == v.version) {
                 t.pick = (this.versionsOf(clipId) || []).filter(x => x.done).pop()?.version || null;
             }
-            if (t.view == v.version && t.pick) {
-                // not through showTake alone: with the version gone, its text in the fields would become a [next]
+            if (t.view == v.version) {
                 let id = this.newKey('n');
                 t.drafts.push({ id, snap: null });
                 t.view = id;
-                await this.showTake(clipId, t.pick);
-                if (t.view == t.pick) {
-                    t.drafts = t.drafts.filter(d => d.id != id);
-                }
             }
             this.markDirty();
         }

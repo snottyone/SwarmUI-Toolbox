@@ -2079,6 +2079,11 @@ class VSPanelUI {
         return `<div class="vsp-f"><label for="${id}">${label}</label><input type="text" id="${id}" ${data} value="${this.esc(value)}"></div>`;
     }
 
+    copyPromptHtml(i) {
+        let others = this.readDoc().clips.map((c, k) => k).filter(k => k != i);
+        return others.length ? `<div class="vsp-f"><label>Copy prompt from</label><select data-copyprompt="1" title="Fills this clip's prompt fields with those of another clip, as a new [next]"><option value="">Clip …</option>${others.map(k => `<option value="${k}">Clip ${k}</option>`).join('')}</select></div>` : '';
+    }
+
     promptSection(clip, i) {
         let f = this.proj.fields[clip.id];
         let body = this.clipBody(i);
@@ -2086,13 +2091,13 @@ class VSPanelUI {
         if (!f) {
             let txt = body ?? '';
             let inner = `<div class="vsp-hint">This clip has no panel fields (made in VideoStages, or before the panel). Its prompt as text - or pick a template to fill fields instead.</div>`
-                + `<div class="vsp-grid"><div class="vsp-f"><label>Template</label><select data-tmpl="1">${this.opts(['', ...tmplOpts], '')}</select></div></div>`
+                + `<div class="vsp-grid"><div class="vsp-f"><label>Template</label><select data-tmpl="1">${this.opts(['', ...tmplOpts], '')}</select></div>${this.copyPromptHtml(i)}</div>`
                 + `<div class="vsp-f full"><label>Clip prompt</label><textarea rows="10" data-raw="1" data-box="${clip.id}:raw">${this.esc(txt)}</textarea></div>`;
             return this.fold('prompt', `Prompt · Clip ${i}`, 'text', inner);
         }
         let rendered = this.renderClip(f, this.isContinued(i, this.readDoc()));
         let outside = body !== null && body != rendered.trim();
-        let inner = `<div class="vsp-grid"><div class="vsp-f"><label>Template</label><select data-tmpl="1">${this.opts(tmplOpts, f.template)}</select></div></div>`;
+        let inner = `<div class="vsp-grid"><div class="vsp-f"><label>Template</label><select data-tmpl="1">${this.opts(tmplOpts, f.template)}</select></div>${this.copyPromptHtml(i)}</div>`;
         if (f.template == this.RAW) {
             inner += `<div class="vsp-f full"><label>Clip prompt</label><textarea rows="10" data-raw="1" data-box="${clip.id}:raw">${this.esc(f.raw || '')}</textarea></div>`;
         }
@@ -3292,6 +3297,12 @@ class VSPanelUI {
             }
             t.insertAdjacentHTML('beforeend', `<option>${this.esc(own)}</option>`);
             t.value = own;
+        }
+        if (t.dataset.copyprompt) {
+            if (t.value !== '') {
+                this.copyPrompt(parseInt(t.value));
+            }
+            return;
         }
         if (t.dataset.tmpl) {
             this.changeTemplate(clip, t.value);
