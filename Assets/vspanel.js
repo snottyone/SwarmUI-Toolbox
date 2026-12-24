@@ -1164,14 +1164,14 @@ class VSPanelUI {
             this.close();
             // null = left out: VideoStages checks its data at every start and stops it over a picture it lost ("Reselect browser-local ...")
             mainGenHandler.doGenerate({ videostages: null }, {}, input => {
-                let model = input.model;
                 for (let key of Object.keys(input)) {
                     delete input[key];
                 }
-                // model, seed, size and text are only for the file's name and its info; ComfyUI gets everything from the workflow
+                // model, seed, size and text are only for Swarm's display, the file's name and its info; ComfyUI gets everything from the workflow.
+                // The model is Clip 0's: the page's own Model field showed one that was not in the film at all (owner 2026-12-24).
                 Object.assign(input, {
                     images: 1, comfyworkflowraw: JSON.stringify(workflow), noloadmodels: true, seed, width: size.width, height: size.height,
-                    prompt: clips.map(c => c.text).join('\n\n'), ...(model ? { model } : {}),
+                    prompt: clips.map(c => c.text).join('\n\n'), model: clips[0].model.replace(/\\/g, '/').replace(/\.safetensors$/i, ''),
                     extra_metadata: { film_clips: VSWorkflow.filmInfo(clips, shift) }
                 });
             });
