@@ -77,6 +77,79 @@ Object.assign(VSPanelUI.prototype, {
         return news;
     },
 
+    // ---------- the seed of each clip (owner 2026-12-24: "why the HELL do i have to go to swarm's seed / THAT BELONGS IN THE PANEL, like in the
+    // flow"). As there: a number, a padlock and a dice per clip. Swarm's own Seed field is not used, except by Generate with VideoStages. ----------
+
+    newSeed() {
+        return Math.floor(Math.random() * 2147483647);
+    },
+
+    /** What the field shows: {seed, lock, typed}. Neither locked nor typed (or rolled) = the seed that was used, the next run takes a new one. */
+    seedOf(clipId) {
+        let own = this.proj.seeds?.[clipId], view = this.takesOf(clipId).view;
+        if (own?.lock || own?.typed) {
+            return own;
+        }
+        let made = v => v?.info?.made?.seed >= 0 ? v.info.made.seed : null;
+        return { seed: (this.isVersion(view) ? made(this.version(clipId, view)) : own?.seed ?? made((this.versionsOf(clipId) || []).at(-1))) ?? null };
+    },
+
+    /** The seed for the clip's next run. */
+    nextSeed(clipId) {
+        let own = this.proj.seeds?.[clipId];
+        return own?.lock || own?.typed ? own.seed : this.newSeed();
+    },
+
+    /** A run has it now: a typed one counts once, a locked one stays. */
+    seedUsed(clipId, seed) {
+        if (!this.proj.seeds?.[clipId]?.lock) {
+            (this.proj.seeds ??= {})[clipId] = { seed };
+        }
+    },
+
+    /** The version in the fields becomes a [next]: its seed stays in the field, so that the padlock can still be closed on it. */
+    seedStays(clipId, v) {
+        let own = this.proj.seeds?.[clipId], seed = v?.info?.made?.seed;
+        if (seed >= 0 && !own?.lock && !own?.typed) {
+            (this.proj.seeds ??= {})[clipId] = { seed };
+        }
+    },
+
+    setSeed(clipId, state) {
+        (this.proj.seeds ??= {})[clipId] = state;
+        this.markDirty();
+        let now = this.root?.querySelector('.vsp-seed'), i = this.readDoc().clips.findIndex(c => c.id == clipId);
+        if (now && i == this.sel) { // only this piece: a full redraw would swallow a click on Redo right after typing
+            now.outerHTML = this.seedHtml(clipId);
+        }
+    },
+
+    typeSeed(clipId, text) {
+        text = text.trim();
+        if (text && !/^\d{1,15}$/.test(text)) {
+            this.fail(`MoviePanel: '${text}' is not a seed, only digits are.`);
+            this.setSeed(clipId, this.seedOf(clipId));
+            return;
+        }
+        this.setSeed(clipId, text ? { seed: parseInt(text), lock: !!this.proj.seeds?.[clipId]?.lock, typed: true } : {});
+    },
+
+    lockSeed(clipId) {
+        let now = this.seedOf(clipId);
+        this.setSeed(clipId, now.lock ? { seed: now.seed } : { seed: now.seed ?? this.newSeed(), lock: true });
+    },
+
+    rollSeed(clipId) {
+        this.setSeed(clipId, { seed: this.newSeed(), lock: !!this.proj.seeds?.[clipId]?.lock, typed: true });
+    },
+
+    seedHtml(clipId) {
+        let s = this.seedOf(clipId), counts = s.lock || s.typed;
+        return `<span class="vsp-seed"><label for="vsp_seed">Seed</label><input type="text" id="vsp_seed" data-seed="${clipId}" value="${s.seed ?? ''}" placeholder="random"${counts ? '' : ' class="was"'} title="${s.lock ? 'Locked: every run of this clip takes this seed' : s.typed ? 'The next run takes this seed, the one after it a new one' : 'Grey = the seed this was made with; the next run takes a new one. Type a number to use it once, close the padlock to keep it'}">`
+            + `<button class="vsp-btn small${s.lock ? ' locked' : ''}" data-seedlock="${clipId}" title="${s.lock ? 'Closed: every run takes this seed. Click to open' : 'Open: every run takes a new seed. Click to keep the one shown'}">${s.lock ? '🔒' : '🔓'}</button>`
+            + `<button class="vsp-btn small" data-seedroll="${clipId}" title="A new seed now">🎲</button></span>`;
+    },
+
     // ---------- a clip's prompt and settings as one piece ----------
 
     /** What is on screen for clip i. The joins are not in it, they belong to the project. */
@@ -131,6 +204,7 @@ Object.assign(VSPanelUI.prototype, {
             if (stored && this.printOf(stored) == this.printOf(this.snapOf(i, doc))) {
                 return;
             }
+            this.seedStays(clip.id, this.version(clip.id, t.view));
             let id = this.newKey('n');
             t.drafts.push({ id, snap: null });
             t.view = id;
@@ -302,7 +376,7 @@ Object.assign(VSPanelUI.prototype, {
         return (chips.length ? `<div class="vsp-takes">${chips.join('')}</div>` : '')
             + (why ? `<div class="vsp-warn">⚠ ${this.shortName(t.pick)} ${film.video ? '' : 'is outdated: '}${this.esc(why)}.</div>` : '')
             + (film?.video ? `<div class="vsp-hint">${this.shortName(t.pick)} ✓ ${this.esc(this.videoLine(film, doc))}</div>` : '')
-            + `<div class="vsp-takeact"><button class="vsp-btn em" data-redo="${i}">${VSWorkflow.isVideo(clip) ? 'Use this video' : versions.some(v => v.done) ? 'Redo this clip' : 'Make this clip'}</button>`
+            + `<div class="vsp-takeact"><button class="vsp-btn em" data-redo="${i}">${VSWorkflow.isVideo(clip) ? 'Use this video' : versions.some(v => v.done) ? 'Redo this clip' : 'Make this clip'}</button>${VSWorkflow.isVideo(clip) ? '' : this.seedHtml(clip.id)}`
             + (pencil ? `<button class="vsp-btn" data-pencil="1" title="Prepare the next prompt while this one is running">✎</button><span class="vsp-soft">${this.shortName(run.version)} is running, its fields are locked</span>` : '')
             + (run && !pencil && !this.isVersion(t.view) ? `<span class="vsp-amber">✎ next prompt, ${this.shortName(run.version)} is running</span>` : '') + `</div>`
             + (run && (t.view == run.version || !this.isVersion(t.view)) ? '<div data-livespot="1"></div>' : '');
@@ -612,11 +686,6 @@ Object.assign(VSPanelUI.prototype, {
                 return false;
             }
         }
-        // a redo is a new try: never the seed of a version that is there, also when Swarm's seed is a fixed one
-        let used = new Set((this.versionsOf(entry.clip) || []).map(v => v.info?.made?.seed));
-        while (used.has(c.seed)) {
-            c.seed = Math.floor(Math.random() * 2147483647);
-        }
         let pictures = await this.picturesToComfy([c]);
         this.ownFolder();
         let info = { snap, made: c, width: size.width, height: size.height, shift, negative, files, from };
@@ -631,6 +700,7 @@ Object.assign(VSPanelUI.prototype, {
         }
         t.drafts = t.drafts.filter(x => x.id != entry.take);
         proj.line.forEach(e => e.take == entry.take && (e.take = d.version)); // the same one asked for twice: once more
+        this.seedUsed(entry.clip, c.seed);
         proj.run = { clip: entry.clip, key: t.key, version: d.version, folder: d.folder };
         this.quiet = 0;
         this.markDirty();
@@ -966,6 +1036,7 @@ Object.assign(VSPanelUI.prototype, {
                 t.pick = (this.versionsOf(clipId) || []).filter(x => x.done).pop()?.version || null;
             }
             if (t.view == v.version) {
+                this.seedStays(clipId, v);
                 let id = this.newKey('n');
                 t.drafts.push({ id, snap: null });
                 t.view = id;

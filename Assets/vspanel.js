@@ -106,7 +106,7 @@ class VSPanelUI {
     }
 
     freshProject() {
-        return { name: '', note: '', pictures: [], project_fields: {}, fields: {}, media: {}, starts: {}, dirty: false };
+        return { name: '', note: '', pictures: [], project_fields: {}, fields: {}, media: {}, starts: {}, seeds: {}, dirty: false };
     }
 
     saveProj() {
@@ -875,6 +875,7 @@ class VSPanelUI {
         delete this.proj.fields[clip.id];
         delete this.proj.takes?.[clip.id];
         delete this.proj.starts?.[clip.id];
+        delete this.proj.seeds?.[clip.id];
         this.sel = Math.min(this.sel, Math.max(0, doc.clips.length - 2));
         this.markDirty();
         this.render();
@@ -1081,6 +1082,7 @@ class VSPanelUI {
             run: this.proj.run || null,
             takes: doc.clips.map(c => this.proj.takes?.[c.id] || null),
             starts: doc.clips.map(c => this.proj.starts?.[c.id] || null),
+            seeds: doc.clips.map(c => this.proj.seeds?.[c.id] || null),
             clips: doc.clips.map(c => this.proj.fields[c.id] || { template: this.RAW, raw: this.clipBody(doc.clips.indexOf(c)) || '' }),
             videostages: vs,
             prompt: this.promptInput().value
@@ -1268,12 +1270,7 @@ class VSPanelUI {
             let el = document.getElementById(`input_${id}`), toggle = document.getElementById(`input_${id}_toggle`);
             return el && (!toggle || toggle.checked) && `${el.value}`.trim() !== '' ? el.value : null;
         };
-        let seed = parseInt(on('seed') ?? '-1');
-        let randomSeed = !(seed >= 0);
-        if (randomSeed) {
-            seed = Math.floor(Math.random() * 2147483647);
-        }
-        let { clips, problems } = VSWorkflow.collect(doc, this.splitPrompt(this.promptInput().value), seed, i => one ? one.snap.text : this.workflowText(i, doc),
+        let { clips, problems } = VSWorkflow.collect(doc, this.splitPrompt(this.promptInput().value), i => this.nextSeed(doc.clips[i].id), i => one ? one.snap.text : this.workflowText(i, doc),
             ref => this.proj.pictures.find(p => this.baseName(p) == ref.uploadedMedia?.fileName), own, one ? one.index : null);
         if (own && !one && !problems.length) {
             problems.push(...VSWorkflow.joinProblems(clips));
@@ -1300,7 +1297,7 @@ class VSPanelUI {
             return null;
         }
         let { wanted, size } = this.filmSize(doc);
-        return { clips, files, negative, size, wanted, seed, randomSeed, shift: parseFloat(on('sigmashift') ?? '12') };
+        return { clips, files, negative, size, wanted, shift: parseFloat(on('sigmashift') ?? '12') };
     }
 
     async picturesToComfy(clips) {
@@ -1320,7 +1317,7 @@ class VSPanelUI {
             if (!parts) {
                 return;
             }
-            let { clips, files, negative, size, seed, shift } = parts;
+            let { clips, files, negative, size, shift } = parts;
             if (clips.some(c => c.video)) {
                 await this.versionsReady();
                 for (let c of clips.filter(x => x.video)) {
@@ -1345,6 +1342,8 @@ class VSPanelUI {
             let doc = this.readDoc();
             clips.filter(c => !c.video).forEach(c => this.setStart(c, this.startsWithPicture(c.index, doc) && !this.isContinued(c.index, doc), this.cropOf(c.index, doc)));
             let workflow = VSWorkflow.film({ clips, files, pictures: await this.picturesToComfy(clips), width: size.width, height: size.height, shift, negative });
+            clips.filter(c => !c.video).forEach(c => this.seedUsed(doc.clips[c.index].id, c.seed));
+            this.saveProj();
             this.close();
             // null = left out: VideoStages checks its data at every start and stops it over a picture it lost ("Reselect browser-local ...")
             mainGenHandler.doGenerate({ videostages: null }, {}, input => {
@@ -1354,7 +1353,7 @@ class VSPanelUI {
                 // model, seed, size and text are only for Swarm's display, the file's name and its info; ComfyUI gets everything from the workflow.
                 // The model is the first clip's: the page's own Model field showed one that was not in the film at all (owner 2026-12-24).
                 Object.assign(input, {
-                    images: 1, comfyworkflowraw: JSON.stringify(workflow), noloadmodels: true, seed, width: size.width, height: size.height,
+                    images: 1, comfyworkflowraw: JSON.stringify(workflow), noloadmodels: true, seed: shown.seed, width: size.width, height: size.height,
                     prompt: clips.map(c => c.text).filter(x => x).join('\n\n'), ...(shown.model ? { model: shown.model.replace(/\\/g, '/').replace(/\.safetensors$/i, '') } : {}),
                     extra_metadata: { film_clips: VSWorkflow.filmInfo(clips, shift, files) }
                 });
@@ -1372,7 +1371,7 @@ class VSPanelUI {
             if (!parts) {
                 return;
             }
-            let { clips, files, negative, size, wanted, randomSeed, shift } = parts;
+            let { clips, files, negative, size, wanted, shift } = parts;
             let name = (this.proj.name || this.saveName() || 'project').replace(/\.h3\.json$/i, '');
             if (await this.workflowExists(name) && await this.ask(`${name} is already in ComfyUI's workflow list. Replace it?`, ['Replace', 'Cancel']) != 'Replace') {
                 return;
@@ -1382,7 +1381,7 @@ class VSPanelUI {
             this.setTimeline(clips.map(c => c.seed));
             let frames = clips.map((c, k) => VSWorkflow.newFrames(c.seconds, k == 0 || !c.lock));
             let notes = [`Clips: ${clips.map((c, k) => `${c.index} = ${this.tenth(frames[k] / VSWorkflow.FPS)} s`).join(', ')} (H3 only does certain lengths, rounded up)`,
-                `Seeds: ${clips.map(c => c.seed).join(', ')}${randomSeed ? ' (Swarm is set to random, these are new)' : ''}`];
+                `Seeds: ${clips.map(c => c.seed).join(', ')} (new ones, except where the clip's padlock is closed)`];
             if (size.width != wanted.width || size.height != wanted.height) {
                 notes.push(`Size: ${size.width} × ${size.height} instead of ${wanted.width} × ${wanted.height} (steps of 32)`);
             }
@@ -1798,7 +1797,7 @@ class VSPanelUI {
             }
             return c;
         });
-        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, run: null, line: [], dirty: false };
+        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, seeds: {}, run: null, line: [], dirty: false };
         try {
             if (file.videostages) {
                 let vs = file.videostages;
@@ -1841,6 +1840,9 @@ class VSPanelUI {
                 }
                 if (file.starts?.[i]) {
                     proj.starts[clip.id] = file.starts[i];
+                }
+                if (file.seeds?.[i]) {
+                    proj.seeds[clip.id] = file.seeds[i];
                 }
             });
             if (file.run && proj.takes) {
@@ -3272,7 +3274,7 @@ class VSPanelUI {
             }
             return !!x;
         };
-        if (hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('delversion', name => this.deleteChip(name)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil()) || hit('cropstart', () => this.chooseCrop()) || hit('livestop', () => this.liveStop(t.closest('[data-livestop]')))) {
+        if (hit('seedlock', id => this.lockSeed(id)) || hit('seedroll', id => this.rollSeed(id)) || hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('delversion', name => this.deleteChip(name)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil()) || hit('cropstart', () => this.chooseCrop()) || hit('livestop', () => this.liveStop(t.closest('[data-livestop]')))) {
             return;
         }
         if (t.matches('.vsp-pic img, .vsp-ref img')) {
@@ -3448,6 +3450,10 @@ class VSPanelUI {
         if (t.dataset.same) {
             this.proj.perClip = !t.checked; // for the open project, not in its file: a project always opens with it on
             this.saveProj();
+            return;
+        }
+        if (t.dataset.seed) {
+            this.typeSeed(t.dataset.seed, t.value);
             return;
         }
         if (t.dataset.startpic) {

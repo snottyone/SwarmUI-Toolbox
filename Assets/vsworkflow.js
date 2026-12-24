@@ -28,10 +28,10 @@ class VSWorkflow {
     }
 
     /** Reads the project's clips. Returns {clips, problems}: problems = everything the workflow cannot do, one line each.
-     * text(i) = clip i's prompt; picture(ref) = the reference's path among the project pictures. own = for the Toolbox's own nodes: these
+     * seed(i) = clip i's seed; text(i) = its prompt; picture(ref) = the reference's path among the project pictures. own = for the Toolbox's own nodes: these
      * have crossfades too. */
     static collect(doc, parts, seed, text, picture, own = false, only = null) {
-        let problems = [], clips = [], stageId = 0;
+        let problems = [], clips = [];
         if ((doc.audioTracks || []).length) {
             problems.push('The project has its own audio tracks.');
         }
@@ -41,9 +41,7 @@ class VSWorkflow {
         let previous = null, previousIndex = -1;
         (doc.clips || []).forEach((clip, i) => {
             let bad = why => problems.push(`Clip ${i}: ${why}`);
-            let firstId = stageId;
             let stages = clip.stages || [];
-            stageId += stages.length;
             if (clip.skipped) {
                 return;
             }
@@ -67,7 +65,7 @@ class VSWorkflow {
                 bad(active.length ? `${active.length} stages, the workflow has one per clip` : 'no stage');
                 return;
             }
-            let { s: stage, si } = active[0];
+            let { s: stage } = active[0];
             if (!/^MiniMax[\/\\]/i.test(stage.model || '')) bad(`the model ${stage.model || '(none)'} is not a MiniMax H3 model`);
             if (Number(stage.upscale ?? 1) != 1) bad('upscaling');
             if (clip.useSeedVr) bad('SeedVR upscaling');
@@ -113,7 +111,7 @@ class VSWorkflow {
                 loras: (stage.loras || []).filter(l => l.name && l.name != 'None').map(l => ({ name: l.name, weight: Number(l.weight ?? 1) })),
                 attention: stage.modelAttentionBackendEnabled ? stage.modelAttentionBackend : null, sparse,
                 steps: Number(stage.steps), cfg: Number(stage.cfgScale), sampler: stage.sampler, scheduler: stage.scheduler,
-                seed: seed + 42 + firstId + si, // VideoStages' VideoSamplerSeed.cs
+                seed: seed(i),
                 // locked frames taken over from the clip before; 0 = a cut, the pack then starts the clip afresh
                 lock: join == 'cut' || join == 'crossfade' ? 0 : previous ? VSWorkflow.lockFrames(Number(previous.boundaryOutOverlap ?? 39)) : 39,
                 join: join || 'cut', fade: join == 'crossfade' ? Math.round(Number(previous.boundaryOutOverlap ?? 0)) : 0
