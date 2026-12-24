@@ -1254,7 +1254,7 @@ class VSPanelUI {
             problems.push(`Swarm's Video FPS is ${fps}, the workflow always makes ${VSWorkflow.FPS}.`);
         }
         let negative = (document.getElementById('input_negativeprompt')?.value || '').trim();
-        if (clips.every(c => c.cfg == 1)) {
+        if (clips.every(c => c.video || c.cfg == 1)) {
             negative = ''; // has no effect at CFG 1
         }
         else if (/[<{}]/.test(negative)) {
@@ -1292,7 +1292,28 @@ class VSPanelUI {
                 return;
             }
             let { clips, files, negative, size, seed, shift } = parts;
-            clips[0].start = this.startsWithPicture() && clips[0].pictures.length > 0;
+            if (clips.some(c => c.video)) {
+                await this.versionsReady();
+                for (let c of clips.filter(x => x.video)) {
+                    let v = await this.takeSource(c.index);
+                    if (!v) {
+                        return;
+                    }
+                    if (v.info.width != size.width || v.info.height != size.height) {
+                        this.fail(`MoviePanel: nothing started: Clip ${c.index}'s video is ${v.info.width} × ${v.info.height}, the project ${size.width} × ${size.height}. Set the project to the video's size.`);
+                        return;
+                    }
+                    Object.assign(c, v.info.made, { index: c.index, folder: v.folder });
+                }
+                let problems = VSWorkflow.joinProblems(clips);
+                clips.forEach((c, k) => c.lock > clips[k - 1]?.length && problems.push(`Clip ${clips[k - 1].index}: shorter than the ${c.lock} frames that the next clip takes over`));
+                if (problems.length) {
+                    this.fail('MoviePanel: nothing started:\n' + problems.join('\n'));
+                    return;
+                }
+            }
+            let shown = clips.find(c => !c.video) || clips[0]; // a finished video may not say what it was made with
+            clips[0].start = !clips[0].video && this.startsWithPicture() && clips[0].pictures.length > 0;
             let workflow = VSWorkflow.film({ clips, files, pictures: await this.picturesToComfy(clips), width: size.width, height: size.height, shift, negative });
             this.close();
             // null = left out: VideoStages checks its data at every start and stops it over a picture it lost ("Reselect browser-local ...")
@@ -1301,10 +1322,10 @@ class VSPanelUI {
                     delete input[key];
                 }
                 // model, seed, size and text are only for Swarm's display, the file's name and its info; ComfyUI gets everything from the workflow.
-                // The model is Clip 0's: the page's own Model field showed one that was not in the film at all (owner 2026-12-24).
+                // The model is the first clip's: the page's own Model field showed one that was not in the film at all (owner 2026-12-24).
                 Object.assign(input, {
                     images: 1, comfyworkflowraw: JSON.stringify(workflow), noloadmodels: true, seed, width: size.width, height: size.height,
-                    prompt: clips.map(c => c.text).join('\n\n'), model: clips[0].model.replace(/\\/g, '/').replace(/\.safetensors$/i, ''),
+                    prompt: clips.map(c => c.text).filter(x => x).join('\n\n'), ...(shown.model ? { model: shown.model.replace(/\\/g, '/').replace(/\.safetensors$/i, '') } : {}),
                     extra_metadata: { film_clips: VSWorkflow.filmInfo(clips, shift, files) }
                 });
             });
@@ -2453,7 +2474,7 @@ class VSPanelUI {
             inner += `<div class="vsp-hint">${isPrev ? `Previous output: ${(src.durationSeconds || 0).toFixed(1)} s` : `${this.esc(src.fileName || '')} · Detected: ${src.fps > 0 ? src.fps + ' fps' : 'unknown fps'} · ${src.durationSeconds > 0 ? src.durationSeconds.toFixed(1) + ' s' : 'unknown length'}`}</div>`
                 + `<div class="vsp-grid"><div class="vsp-f"><label>In (s)</label><input type="number" min="0" max="${limit}" step="0.1" data-src="in" value="${src.startSeconds}"></div>`
                 + `<div class="vsp-f"><label>Out (s) - the clip's duration follows</label><input type="number" min="1" max="${limit}" step="0.1" data-src="out" value="${this.tenth(src.startSeconds + src.lengthSeconds)}"></div></div>`
-                + `<div class="vsp-hint">This range is the clip's starting point: the first stage refines it using its Control value, later stages refine or upscale it, and a retake regenerates part of it.</div>`
+                + `<div class="vsp-hint">${isPrev ? '' : 'This part of the video is the clip as it is, nothing is made again. After a change of In or Out press "Use this video". '}Only with Generate through VideoStages: the first stage refines it using its Control value, later stages refine or upscale it, and a retake regenerates part of it.</div>`
                 + `<button class="vsp-btn small" data-src-remove="1" style="margin-top:6px">Remove source video</button>`;
         }
         return this.fold('src', 'Source video', src ? (isPrev ? 'previous clip' : src.fileName || 'set') : 'none', inner, false);
@@ -2499,6 +2520,7 @@ class VSPanelUI {
                 c.initVideo = { source: 'Upload', data, fileName, fps: probe.fps ?? 0, durationSeconds: probe.duration, startSeconds: 0, lengthSeconds: probe.duration > 0 ? probe.duration : c.duration };
                 this.resizeClip(c, c.initVideo.lengthSeconds);
             });
+            await this.redo(this.sel); // at once: there is nothing to make
         }
         else {
             let v = parseFloat(value);
@@ -3056,8 +3078,7 @@ class VSPanelUI {
             }
             return !!x;
         };
-        if (hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil())
-            || hit('askvideo', () => this.askVideo()) || hit('takevideo', () => this.takeVideo())) {
+        if (hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil())) {
             return;
         }
         if (t.matches('.vsp-pic img, .vsp-ref img')) {
@@ -3233,10 +3254,6 @@ class VSPanelUI {
         if (t.dataset.same) {
             this.proj.perClip = !t.checked; // for the open project, not in its file: a project always opens with it on
             this.saveProj();
-            return;
-        }
-        if (t.dataset.videopath) {
-            this.takeVideo();
             return;
         }
         if (t.dataset.startpic) {

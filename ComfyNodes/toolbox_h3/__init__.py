@@ -34,7 +34,7 @@ def film_sound(clips, places, total, audio_vae):
         raise ValueError(f"Toolbox H3: the audio VAE makes {rate} samples per second, H3's makes {timeline.RATE}")
     sound = None
     for clip, place in zip(clips, places):
-        wave = finished.sound(clip["file"]) if "file" in clip else audio_vae.decode(clip["audio"]).movedim(-1, 1)[0].float().cpu()
+        wave = finished.sound(clip["file"], clip["first"], clip["frames"]) if "file" in clip else audio_vae.decode(clip["audio"]).movedim(-1, 1)[0].float().cpu()
         if sound is None:
             sound = torch.zeros(wave.shape[0], timeline.sample_at(total))
         timeline.add_sound(sound, wave, place)
@@ -49,7 +49,7 @@ def make_video(clips, vae, audio_vae, crf, seen=None):
 
     def load(i):
         if "file" in clips[i]:
-            images = finished.pictures(clips[i]["file"])
+            images = finished.pictures(clips[i]["file"], clips[i]["first"], clips[i]["frames"])
         else:
             images = vae.decode(clips[i]["video"])
             images = images.reshape(-1, *images.shape[-3:])
@@ -200,6 +200,8 @@ class ToolboxH3Video:
         return {
             "required": {
                 "folder": ("STRING", {"default": ""}),
+                "first": ("INT", {"default": 0, "min": 0, "max": 1000000, "tooltip": "The first frame that is used, counted from 0 at 24 per second."}),
+                "count": ("INT", {"default": 24, "min": 1, "max": 1000000, "tooltip": "How many frames are used."}),
                 "join": (["cut", "crossfade"], {"tooltip": "How it follows the clip before. Not used for the first clip. A finished video cannot continue another clip."}),
                 "overlap": ("INT", {"default": 0, "min": 0, "max": 243, "tooltip": "crossfade: its length in frames. cut: not used."}),
             },
@@ -211,9 +213,8 @@ class ToolboxH3Video:
     FUNCTION = "add"
     DESCRIPTION = "Adds a finished video that the MoviePanel took as a clip to the list for the film, with its own pictures and sound."
 
-    def add(self, folder, join, overlap, before=None):
-        path = store.video(folder)
-        clip = {"file": path, "frames": finished.look(path)["frames"], "join": join, "overlap": overlap}
+    def add(self, folder, first, count, join, overlap, before=None):
+        clip = {"file": store.video(folder), "first": first, "frames": count, "join": join, "overlap": overlap}
         return ([*(before or []), clip],)
 
 
@@ -224,6 +225,8 @@ class ToolboxH3VideoEnd:
             "vae": ("VAE",),
             "audio_vae": ("VAE",),
             "folder": ("STRING", {"default": ""}),
+            "first": ("INT", {"default": 0, "min": 0, "max": 1000000, "tooltip": "The first frame that is used, counted from 0 at 24 per second."}),
+            "count": ("INT", {"default": 24, "min": 1, "max": 1000000, "tooltip": "How many frames are used."}),
             "frames": ("INT", {"default": 39, "min": 39, "max": 243, "step": 51, "tooltip": "As many as the next clip takes over."}),
         }}
 
@@ -232,8 +235,8 @@ class ToolboxH3VideoEnd:
     FUNCTION = "encode"
     DESCRIPTION = "The last frames of a finished video and their sound in H3's own form, for a clip that continues it."
 
-    def encode(self, vae, audio_vae, folder, frames):
-        images, wave, lead = finished.tail(store.video(folder), frames)
+    def encode(self, vae, audio_vae, folder, first, count, frames):
+        images, wave, lead = finished.tail(store.video(folder), first, count, frames)
         if images.shape[1] % 32 or images.shape[2] % 32:
             raise ValueError(f"Toolbox H3: the video is {images.shape[2]} x {images.shape[1]}, H3 can only continue sizes in steps of 32")
         video = vae.encode(images.float())

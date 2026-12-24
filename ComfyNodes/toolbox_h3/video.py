@@ -2,6 +2,7 @@
 are used as they are; H3's own form of its end is only made for a clip that continues it."""
 
 import collections
+import itertools
 import os
 
 import av
@@ -76,11 +77,25 @@ def to_images(arrays):
     return out
 
 
-def pictures(path):
-    return to_images(list(frames(path)))
+def part(path, first, count):
+    """The frames of the part that the clip uses."""
+    images = list(itertools.islice(frames(path), first, first + count))
+    if len(images) != count:
+        raise ValueError(f"Toolbox H3: the video ends before frame {first + count}")
+    return images
 
 
-def sound(path):
+def pictures(path, first, count):
+    return to_images(part(path, first, count))
+
+
+def sound(path, first, count):
+    """The sound of a part, [2, samples] at H3's rate."""
+    begin = timeline.sample_at(first)
+    return whole_sound(path)[:, begin:begin + timeline.sample_at(count)]
+
+
+def whole_sound(path):
     """[2, samples] at H3's rate; sample 0 belongs to the first frame. As long as the picture, silence where the file has none."""
     with av.open(path) as container:
         start, total = times(container)
@@ -104,17 +119,14 @@ def sound(path):
     return out
 
 
-def tail(path, count):
-    """The last frames as pictures, and their sound with up to one second before it: (images, wave, sound steps of that lead)."""
-    last, total = collections.deque(maxlen=count), 0
-    for image in frames(path):
-        last.append(image)
-        total += 1
-    if total < count:
+def tail(path, first, total, count):
+    """The last frames of a part as pictures, and their sound with up to one second before it: (images, wave, sound steps of that lead)."""
+    last = collections.deque(itertools.islice(frames(path), first, first + total), maxlen=count)
+    if len(last) < count or total < count:
         raise ValueError(f"Toolbox H3: the video has {total} frames, the next clip takes over {count}")
     # the same steps that the film counts with (timeline.plan)
     step = timeline.sound_step(total - count)
     lead = min(step, timeline.STEPS_PER_SECOND)
-    first, need = (step - lead) * timeline.SAMPLES_PER_STEP, (lead + timeline.sound_step(count)) * timeline.SAMPLES_PER_STEP
-    wave = sound(path)[:, first:first + need]
+    begin, need = (step - lead) * timeline.SAMPLES_PER_STEP, (lead + timeline.sound_step(count)) * timeline.SAMPLES_PER_STEP
+    wave = sound(path, first, total)[:, begin:begin + need]
     return to_images(list(last)), torch.nn.functional.pad(wave, (0, need - wave.shape[1])), lead

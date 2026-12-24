@@ -9,7 +9,7 @@
  * proj.run           the clip being made: {clip, key, version, folder}
  * proj.line          what waits for it: {clip, take} or {film: true}
  *
- * A version can also be a finished video (info.video = the file it was copied from).
+ * A version can also be a finished video (info.video = the file it was copied from): the clip's Source video.
  *
  * The fields always show the clip's 'view'. A version never changes: as soon as the fields differ from it, they are a new draft.
  */
@@ -274,9 +274,9 @@ Object.assign(VSPanelUI.prototype, {
 
     /** The lower part of a clip's card in the left column. */
     cardVersion(clip, i, doc) {
-        let v = this.picked(clip.id), done = (this.versionsOf(clip.id) || []).filter(x => x.done);
+        let v = this.picked(clip.id), video = VSWorkflow.isVideo(clip), done = (this.versionsOf(clip.id) || []).filter(x => x.done);
         return `<div class="vsp-cardv">${v?.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="">` : ''}<div>${v ? `<div>${this.shortName(v.version)} · ${done.length} kept</div>` : ''}<div>${this.clipState(i, doc)}</div></div>`
-            + `<button class="vsp-btn small" data-redo="${i}" title="${v ? 'Makes one more version from what this clip\'s fields show' : 'Makes this clip'}">${v ? 'Redo' : 'Make'}</button></div>`;
+            + `<button class="vsp-btn small" data-redo="${i}" title="${video ? 'Takes its source video as this clip' : v ? 'Makes one more version from what this clip\'s fields show' : 'Makes this clip'}">${video ? 'Use' : v ? 'Redo' : 'Make'}</button></div>`;
     },
 
     /** The row of versions above the prompt. */
@@ -300,18 +300,15 @@ Object.assign(VSPanelUI.prototype, {
         return (chips.length ? `<div class="vsp-takes">${chips.join('')}</div>` : '')
             + (why ? `<div class="vsp-warn">⚠ ${this.shortName(t.pick)} ${film.video ? '' : 'is outdated: '}${this.esc(why)}.</div>` : '')
             + (film?.video ? `<div class="vsp-hint">${this.shortName(t.pick)} ✓ ${this.esc(this.videoLine(film, doc))}</div>` : '')
-            + `<div class="vsp-takeact"><button class="vsp-btn em" data-redo="${i}">${versions.some(v => v.done) ? 'Redo this clip' : 'Make this clip'}</button>`
+            + `<div class="vsp-takeact"><button class="vsp-btn em" data-redo="${i}">${VSWorkflow.isVideo(clip) ? 'Use this video' : versions.some(v => v.done) ? 'Redo this clip' : 'Make this clip'}</button>`
             + (pencil ? `<button class="vsp-btn" data-pencil="1" title="Prepare the next prompt while this one is running">✎</button><span class="vsp-soft">${this.shortName(run.version)} is running, its fields are locked</span>` : '')
-            + (run && !pencil && !this.isVersion(t.view) ? `<span class="vsp-amber">✎ next prompt, ${this.shortName(run.version)} is running</span>` : '')
-            + `<button class="vsp-btn" data-askvideo="1" title="Takes a video that is already made (an mp4) as a version of this clip, nothing is made again">Use a finished video</button></div>`
-            + (this.videoFor == clip.id ? `<div class="vsp-takeact"><input type="text" data-videopath="1" style="flex:1" value="${this.esc(this.videoPath || '')}" placeholder="Full path of the mp4">`
-                + `<button class="vsp-btn em" data-takevideo="1">${this.takingVideo ? 'Taking it…' : 'Take it'}</button></div>` : '');
+            + (run && !pencil && !this.isVersion(t.view) ? `<span class="vsp-amber">✎ next prompt, ${this.shortName(run.version)} is running</span>` : '') + `</div>`;
     },
 
     /** What a finished video is, and what of it does not fit the film. */
     videoLine(info, doc) {
         let { size } = this.filmSize(doc);
-        return `is a finished video: ${info.made.video}, ${info.made.length} frames (${(info.made.length / VSWorkflow.FPS).toFixed(1)} s), ${info.width} × ${info.height}`
+        return `is a finished video: ${info.made.video}, ${info.made.length} frames (${(info.made.length / VSWorkflow.FPS).toFixed(1)} s${info.made.length < info.frames ? ` of ${(info.frames / VSWorkflow.FPS).toFixed(1)}, from ${(info.made.first / VSWorkflow.FPS).toFixed(1)} s` : ''}), ${info.width} × ${info.height}`
             + (Math.abs(info.fps - VSWorkflow.FPS) > 0.05 ? `. It has ${info.fps} frames per second, the film ${VSWorkflow.FPS}: frames are repeated or left out` : '')
             + (info.width != size.width || info.height != size.height ? `. The project is ${size.width} × ${size.height}: set it to the video's size, else the clips do not go together` : '');
     },
@@ -343,6 +340,14 @@ Object.assign(VSPanelUI.prototype, {
             this.syncTakes(doc);
             if (clip.skipped) {
                 this.fail(`MoviePanel: Clip ${i} is skipped, it is not made.`);
+                return;
+            }
+            if (VSWorkflow.isVideo(clip)) { // nothing to make, so it does not wait and the panel stays open
+                let v = await this.takeSource(i);
+                this.render(true);
+                if (v) {
+                    this.playVersion(i, v);
+                }
                 return;
             }
             if (this.joinOf(i, doc).join == 'continue') {
@@ -381,6 +386,10 @@ Object.assign(VSPanelUI.prototype, {
                     return;
                 }
                 else if (picked && !this.outdated(i, doc) && !(this.joinOf(i, doc).join == 'continue' && anew.has(i - 1))) {
+                    return;
+                }
+                if (!picked && VSWorkflow.isVideo(clip) && this.joinOf(i, doc).join == 'continue') {
+                    wrong.push(`Clip ${i} has a source video, that cannot continue Clip ${i - 1}: set the join to cut or crossfade`);
                     return;
                 }
                 anew.add(i);
@@ -492,6 +501,9 @@ Object.assign(VSPanelUI.prototype, {
             this.fail(`MoviePanel: Clip ${i}: what was waiting is no longer there.`);
             return false;
         }
+        if (VSWorkflow.isVideo(snap.clip)) {
+            return !!await this.takeSource(i, entry.take);
+        }
         let { join, lock } = this.joinOf(i, doc), from = null, before = null;
         if (join == 'continue') {
             before = this.picked(doc.clips[i - 1].id);
@@ -542,7 +554,7 @@ Object.assign(VSPanelUI.prototype, {
         proj.run = { clip: entry.clip, key: t.key, version: d.version, folder: d.folder };
         this.quiet = 0;
         this.markDirty();
-        let workflow = VSWorkflow.film({ clips: [c], files, pictures, width: size.width, height: size.height, shift, negative, folder: d.folder, from: before?.folder, fromVideo: !!before?.info.video });
+        let workflow = VSWorkflow.film({ clips: [c], files, pictures, width: size.width, height: size.height, shift, negative, folder: d.folder, from: before?.folder, fromVideo: before?.info.video ? before.info.made : null });
         this.toSwarm(workflow, [c], { width: size.width, height: size.height, shift, files, keep: false });
         return true;
     },
@@ -599,15 +611,6 @@ Object.assign(VSPanelUI.prototype, {
 
     // ---------- a finished video as a clip (owner 2026-12-24: "also i could use the already done ones as clip0 / the FINISHED ones") ----------
 
-    /** "Use a finished video": opens or closes the line for its path. */
-    askVideo() {
-        let id = this.readDoc().clips[this.sel].id;
-        this.videoFor = this.videoFor == id ? null : id;
-        this.videoPath = '';
-        this.render(true);
-        this.root.querySelector('[data-videopath]')?.focus();
-    },
-
     /** Our own nodes read the file; no run is needed, so it also works while something is being made. */
     async comfyVideo(call, data) {
         let answer = await fetch(`/ComfyBackendDirect/toolbox_h3/${call}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
@@ -621,26 +624,31 @@ Object.assign(VSPanelUI.prototype, {
         return d;
     },
 
-    /** Copies the video into a new version of the clip and ticks it. The clip's fields stay as they are. */
-    async takeVideo() {
-        let box = this.root.querySelector('[data-videopath]'), typed = box?.value.trim();
-        if (!typed || this.takingVideo) {
-            return;
-        }
-        let proj = this.proj, clipId = this.videoFor;
-        this.takingVideo = true;
-        this.videoPath = typed;
-        this.root.querySelector('[data-takevideo]').textContent = 'Taking it…';
+    /** Clip i's Source video, copied into a new version of the clip and ticked; the version, or null (and said why). The same video and part again
+     * is only ticked. take = as for redo, else what the fields show. */
+    async takeSource(i, take = null) {
+        let proj = this.proj, doc = this.readDoc(), clipId = doc.clips[i].id, t = this.takesOf(clipId);
         try {
-            if (!await this.versionsReady()) {
-                return;
+            this.syncTakes(doc);
+            take ??= t.view;
+            let snap = this.snapOfTake(i, take, doc), src = snap.clip.initVideo, name = src.fileName;
+            let same = (this.versionsOf(clipId) || []).find(v => v.done && v.info?.video && this.printOf(v.info.snap.clip.initVideo) == this.printOf(src));
+            if (same) {
+                t.pick = same.version;
+                this.markDirty();
+                return same;
             }
-            let path = this.localPath(typed), look = await this.comfyVideo('look', { path });
-            let doc = this.readDoc(), i = doc.clips.findIndex(c => c.id == clipId);
-            if (proj !== this.proj || i < 0) {
-                throw new Error('the clip is no longer there');
+            if (!src.vspPath) {
+                throw new Error(`the path of ${name} is not known, type it into Source video again`);
             }
-            let swarm = {}, name = this.baseName(path);
+            let path = this.localPath(src.vspPath), look = await this.comfyVideo('look', { path });
+            let first = Math.round(src.startSeconds * VSWorkflow.FPS), left = look.frames - first;
+            // Out is in tenths of a second: the last one means the video's end
+            let length = src.startSeconds + src.lengthSeconds > look.frames / VSWorkflow.FPS - 0.11 ? left : Math.min(left, Math.round(src.lengthSeconds * VSWorkflow.FPS));
+            if (length < 1) {
+                throw new Error(`${name} has only ${look.frames} frames, In is after its end`);
+            }
+            let swarm = {};
             if (look.comment.startsWith('{')) { // what Swarm noted in it; other programs write what they like there
                 try {
                     swarm = JSON.parse(look.comment);
@@ -649,39 +657,34 @@ Object.assign(VSPanelUI.prototype, {
                     this.fail(`MoviePanel: ${name} is taken, but what it was made with could not be read from it: ${e.message}`);
                 }
             }
-            let was = swarm.sui_image_params || {};
-            this.ownFolder();
-            let t = this.takesOf(clipId), info = {
-                snap: this.snapOf(i, doc), video: path, width: look.width, height: look.height, fps: look.fps, from: null,
-                made: { index: i, video: name, length: look.frames, text: was.prompt || '', model: was.model || '', seed: was.seed ?? -1, of: swarm.sui_extra_data?.film_clips || [], loras: [], pictures: [] }
+            let was = swarm.sui_image_params || {}, info = {
+                snap, video: path, width: look.width, height: look.height, fps: look.fps, frames: look.frames, from: null,
+                made: { index: i, video: name, first, length, text: was.prompt || '', model: was.model || '', seed: was.seed ?? -1, of: swarm.sui_extra_data?.film_clips || [], loras: [], pictures: [] }
             };
-            let version = await this.request('VSPanelClipNew', { film: proj.film, clip: t.key, data: JSON.stringify(info) });
+            if (proj !== this.proj) {
+                throw new Error('another project was opened');
+            }
+            this.ownFolder();
+            let made = await this.request('VSPanelClipNew', { film: proj.film, clip: t.key, data: JSON.stringify(info) });
             try {
-                await this.comfyVideo('take', { path, folder: version.folder });
+                await this.comfyVideo('take', { path, folder: made.folder });
             }
             catch (e) {
-                await this.request('VSPanelClipDelete', { film: proj.film, clip: t.key, version: version.version });
+                await this.request('VSPanelClipDelete', { film: proj.film, clip: t.key, version: made.version });
                 throw e;
             }
-            t.pick = version.version;
+            t.pick = made.version;
+            if (t.view == take) {
+                t.view = made.version; // changed meanwhile: syncTakes makes that a [next]
+            }
+            t.drafts = t.drafts.filter(d => d.id != take);
             this.markDirty();
-            if (proj !== this.proj) {
-                return;
-            }
-            this.videoFor = null;
-            this.videoPath = '';
             await this.loadVersions();
-            let v = this.version(clipId, version.version);
-            if (v && doc.clips[this.sel]?.id == clipId) {
-                this.playVersion(i, v);
-            }
+            return proj === this.proj ? this.version(clipId, made.version) : null;
         }
         catch (e) {
-            this.fail(`MoviePanel: the video was not taken: ${e.message}`);
-        }
-        finally {
-            this.takingVideo = false;
-            this.render(true);
+            this.fail(`MoviePanel: Clip ${i}: the video was not taken: ${e.message}`);
+            return null;
         }
     },
 
@@ -888,11 +891,22 @@ Object.assign(VSPanelUI.prototype, {
             video.src = urls[0];
             let play = () => video.play().catch(() => {}); // the browser wants a click first: the controls are there
             if (!before) {
+                if (v.info.video && v.info.made.length < v.info.frames) { // only the part that is used, once
+                    let stop = (v.info.made.first + v.info.made.length) / VSWorkflow.FPS;
+                    video.currentTime = v.info.made.first / VSWorkflow.FPS;
+                    let look = () => {
+                        if (video.currentTime >= stop) {
+                            video.pause();
+                            video.removeEventListener('timeupdate', look);
+                        }
+                    };
+                    video.addEventListener('timeupdate', look);
+                }
                 play();
                 return;
             }
             // the film changes over in the middle of the frames both clips have
-            let end = (before.info.made.length - Math.ceil(from.lock / 2)) / VSWorkflow.FPS, begin = Math.floor(from.lock / 2) / VSWorkflow.FPS;
+            let end = ((before.info.made.first || 0) + before.info.made.length - Math.ceil(from.lock / 2)) / VSWorkflow.FPS, begin = Math.floor(from.lock / 2) / VSWorkflow.FPS;
             let lead = document.createElement('video');
             lead.className = 'lead';
             lead.src = urls[1];

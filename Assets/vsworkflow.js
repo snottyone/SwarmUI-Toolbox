@@ -22,6 +22,11 @@ class VSWorkflow {
         return (list || []).find(n => norm(n) == norm(name)) ?? null;
     }
 
+    /** A clip that is a finished video (Source video, a file), not made by H3. */
+    static isVideo(clip) {
+        return !!clip.initVideo && clip.initVideo.source != 'Previous Clip';
+    }
+
     /** Reads the project's clips. Returns {clips, problems}: problems = everything the workflow cannot do, one line each.
      * text(i) = clip i's prompt; picture(ref) = the reference's path among the project pictures. own = for the Toolbox's own nodes: these
      * have crossfades too. */
@@ -47,6 +52,16 @@ class VSWorkflow {
                 previousIndex = i;
                 return;
             }
+            if (own && VSWorkflow.isVideo(clip)) {
+                // the video is the clip: nothing of its stages, text or pictures is used
+                let join = previous ? previous.boundaryOut || 'cut' : 'cut';
+                if (join != 'cut' && join != 'crossfade') bad('has a source video, that cannot continue the clip before: set the join to cut or crossfade');
+                clips.push({ index: i, video: clip.initVideo.fileName, text: '', pictures: [], loras: [], seconds: Number(clip.initVideo.lengthSeconds), lock: 0,
+                    join, fade: join == 'crossfade' ? Math.round(Number(previous.boundaryOutOverlap ?? 0)) : 0 });
+                previous = clip;
+                previousIndex = i;
+                return;
+            }
             let active = stages.map((s, si) => ({ s, si })).filter(x => !x.s.skipped);
             if (active.length != 1) {
                 bad(active.length ? `${active.length} stages, the workflow has one per clip` : 'no stage');
@@ -56,7 +71,7 @@ class VSWorkflow {
             if (!/^MiniMax[\/\\]/i.test(stage.model || '')) bad(`the model ${stage.model || '(none)'} is not a MiniMax H3 model`);
             if (Number(stage.upscale ?? 1) != 1) bad('upscaling');
             if (clip.useSeedVr) bad('SeedVR upscaling');
-            if (clip.initVideo) bad('a source video');
+            if (clip.initVideo) bad(own ? 'the clip before as its source video' : 'a source video');
             if (clip.retake) bad('a retake');
             if (clip.audioOnly) bad('audio only');
             if (clip.uploadedAudio || (clip.audioSource || 'Native') != 'Native') bad('its own audio');
@@ -135,7 +150,7 @@ class VSWorkflow {
             vae: full ?? need(lists.vae, 'MiniMaxH3/minimax_h3_video_vae_int8_convrot.safetensors', 'the video VAE'),
             audioVae: need(lists.vae, 'MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors', 'the audio VAE')
         };
-        for (let c of clips) {
+        for (let c of clips.filter(x => !x.video)) {
             c.model = need(lists.unet, c.model, `Clip ${c.index}'s model`);
             for (let l of c.loras) {
                 l.name = need(lists.lora, l.name, `Clip ${c.index}'s LoRA`);
@@ -196,7 +211,8 @@ class VSWorkflow {
     /** The film as ComfyUI runs it (its API form), with ComfyUI's and Swarm's own nodes and the Toolbox's three (ComfyNodes/toolbox_h3):
      * every clip, each 'continue' locked to the end of the one before, then the film. Swarm runs it itself, so progress, moving preview,
      * Interrupt, saving and the Star are Swarm's. o = as for build(). With o.folder only one clip is made and kept in that folder; o.from = the
-     * folder of the kept clip that it goes on from, o.fromVideo = that one is a finished video. */
+     * folder of the kept clip that it goes on from, o.fromVideo = the part of it that is used, when it is a finished video:
+     * {first, length}. A clip with .video is a finished video too, .folder = where it is kept. */
     static film(o) {
         let nodes = {}, made = {}, id = 100; // Swarm takes 1-99 (but 9) and 50000+ for intermediate results
         let add = (type, inputs) => {
@@ -207,12 +223,18 @@ class VSWorkflow {
         let clip = add('CLIPLoader', { clip_name: o.files.clip, type: 'minimax', device: 'default' });
         let vae = add('VAELoader', { vae_name: o.files.vae });
         let audioVae = add('VAELoader', { vae_name: o.files.audioVae });
-        let before = !o.from ? null : o.fromVideo ? add('ToolboxH3VideoEnd', { vae, audio_vae: audioVae, folder: o.from, frames: o.clips[0].lock })
+        let videoEnd = (folder, c, frames) => add('ToolboxH3VideoEnd', { vae, audio_vae: audioVae, folder, first: c.first, count: c.length, frames });
+        let before = !o.from ? null : o.fromVideo ? videoEnd(o.from, o.fromVideo, o.clips[0].lock)
             : add('ToolboxH3Load', { folder: o.from }), list = null;
         if (o.folder) {
             add('ToolboxH3Begin', { folder: o.folder });
         }
         o.clips.forEach((c, k) => {
+            if (c.video) {
+                list = add('ToolboxH3Video', { folder: c.folder, first: c.first, count: c.length, join: c.join, overlap: c.fade, ...(list ? { before: list } : {}) });
+                before = o.clips[k + 1]?.lock ? videoEnd(c.folder, c, o.clips[k + 1].lock) : null;
+                return;
+            }
             let model = once('UNETLoader', { unet_name: c.model, weight_dtype: 'default' });
             model = once('MiniMaxH3SigmaShift', { model, shift_video: o.shift, shift_audio: 3 });
             for (let l of c.loras) {
@@ -273,7 +295,7 @@ class VSWorkflow {
         let list = null;
         o.clips.forEach((c, k) => {
             if (c.video) {
-                list = add('ToolboxH3Video', { folder: o.folders[k], join: c.join, overlap: c.fade, ...(list ? { before: list } : {}) });
+                list = add('ToolboxH3Video', { folder: o.folders[k], first: c.first, count: c.length, join: c.join, overlap: c.fade, ...(list ? { before: list } : {}) });
                 return;
             }
             let latent = add('ToolboxH3Load', { folder: o.folders[k] });
