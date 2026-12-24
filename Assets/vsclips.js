@@ -1260,6 +1260,154 @@ Object.assign(VSPanelUI.prototype, {
         catch (e) {
             this.fail(`MoviePanel: ${this.shortName(v.version)} of Clip ${i} could not be played: ${e.message}`);
         }
+    },
+
+    /** The whole film before it is made (owner 2026-12-24: "what is STILL missing is the preview of the whole movie"): the ticked versions one after
+     * the other, changing over where the film will: a 'continue' in the middle of the frames both clips have, a crossfade in its middle (as a
+     * plain change, the fade itself is only in the made film). Nothing is made or written. */
+    async playFilm() {
+        this.closeBig();
+        let doc = this.readDoc(), list = this.filmClips(doc), notes = [], parts = [];
+        list.forEach((clip, i) => {
+            let v = this.picked(clip.id);
+            if (!v) {
+                notes.push(`Clip ${i} has no finished version: left out`);
+                return;
+            }
+            if (this.outdated(i, doc)) {
+                notes.push(`Clip ${i} is outdated`);
+            }
+            parts.push({ i, v });
+        });
+        if (!parts.length) {
+            this.fail('MoviePanel: no clip of this film has a finished version yet, there is nothing to play.');
+            return;
+        }
+        let fps = VSWorkflow.FPS, half = (i, up) => {
+            let j = i < list.length ? this.joinOf(i, doc) : null, n = j ? j.lock || j.fade : 0;
+            return up ? Math.ceil(n / 2) : Math.floor(n / 2);
+        };
+        parts.forEach((p, k) => {
+            let first = p.v.info.made.first || 0, follows = k > 0 && parts[k - 1].i == p.i - 1, followed = k + 1 < parts.length && parts[k + 1].i == p.i + 1;
+            p.a = (first + (follows ? half(p.i, false) : 0)) / fps;
+            p.b = (first + p.v.info.made.length - (followed ? half(p.i + 1, true) : 0)) / fps;
+            p.at = k ? parts[k - 1].at + parts[k - 1].b - parts[k - 1].a : 0;
+        });
+        let total = parts[parts.length - 1].at + parts[parts.length - 1].b - parts[parts.length - 1].a;
+        let clock = s => `${Math.floor(s / 60)}:${`${Math.floor(s % 60)}`.padStart(2, '0')}`;
+        let el = document.createElement('div');
+        el.className = 'vsp-big';
+        el.innerHTML = `<div class="bh"><span>Film from the ticked versions${notes.length ? ` · ⚠ ${this.esc(notes.join(' · '))}` : ''}</span><button class="vsp-btn small" data-x="1" title="Close (Esc)">✕</button></div>`
+            + `<div class="bm"><video></video><video></video><div class="vsp-wait">reading the clips…</div></div>`
+            + `<div class="vsp-film"><button class="vsp-btn small" data-pp="1">▶</button><div class="track">${parts.map(p => `<div style="flex:${p.b - p.a}" title="Clip ${p.i} · ${this.shortName(p.v.version)}">Clip ${p.i}</div>`).join('')}<i></i></div><span class="time">0:00 / ${clock(total)}</span></div>`;
+        let big = this.big = { el, proj: this.proj, urls: [] };
+        let videos = [...el.querySelectorAll('video')], track = el.querySelector('.track'), mark = track.querySelector('i'), pp = el.querySelector('[data-pp]'), time = el.querySelector('.time');
+        el.addEventListener('mousedown', e => e.preventDefault());
+        el.querySelector('[data-x]').addEventListener('click', () => this.closeBig());
+        this.root.querySelector('.vsp-right').appendChild(el);
+        try {
+            let urls = await Promise.all(parts.map(p => this.blobUrl(`${p.v.folder}\\clip.mp4`)));
+            if (this.big !== big) {
+                urls.forEach(u => URL.revokeObjectURL(u));
+                return;
+            }
+            big.urls = urls;
+        }
+        catch (e) {
+            this.closeBig();
+            this.fail(`MoviePanel: the film could not be played: ${e.message}`);
+            return;
+        }
+        el.querySelector('.vsp-wait').remove();
+        let now = 0, front = 0, playing = false, held = new Map();
+        // a video shows part k from second t of that part; the other one waits at the start of the part after it
+        let put = (video, k, t) => {
+            if (held.get(video) != k) {
+                held.set(video, k);
+                video.src = big.urls[k];
+            }
+            video.currentTime = parts[k].a + t;
+        };
+        let draw = pos => {
+            mark.style.left = `${Math.min(100, pos / total * 100)}%`;
+            time.textContent = `${clock(pos)} / ${clock(total)}`;
+            pp.textContent = playing ? '❚❚' : '▶';
+            [...track.children].forEach((d, k) => d.classList?.toggle('on', k == now));
+        };
+        let show = (k, t) => {
+            now = k;
+            let video = videos[front], other = videos[1 - front];
+            other.pause();
+            put(video, k, t);
+            video.classList.add('lead');
+            other.classList.remove('lead');
+            if (k + 1 < parts.length) {
+                put(other, k + 1, 0);
+            }
+            if (playing) {
+                video.play().catch(() => stop());
+            }
+            draw(parts[k].at + t);
+        };
+        let stop = () => {
+            playing = false;
+            videos.forEach(v => v.pause());
+            draw(parts[now].at + Math.max(0, videos[front].currentTime - parts[now].a));
+        };
+        let look = () => {
+            if (this.big !== big) {
+                return;
+            }
+            let video = videos[front], p = parts[now];
+            if (playing) {
+                if (video.currentTime >= p.b - 0.5 / fps || video.ended) {
+                    if (now + 1 < parts.length) {
+                        front = 1 - front; // the part after it is already loaded in the other video
+                        show(now + 1, 0);
+                    }
+                    else {
+                        stop();
+                    }
+                }
+                else {
+                    draw(p.at + Math.max(0, video.currentTime - p.a));
+                }
+            }
+            setTimeout(look, 10); // not requestAnimationFrame: that stands still while the page is not in front
+        };
+        let toggle = () => {
+            if (playing) {
+                stop();
+                return;
+            }
+            playing = true;
+            let p = parts[now], ended = now == parts.length - 1 && videos[front].currentTime >= p.b - 0.5 / fps;
+            show(ended ? 0 : now, ended ? 0 : Math.max(0, videos[front].currentTime - p.a));
+        };
+        let seek = e => {
+            let box = track.getBoundingClientRect(), pos = Math.min(Math.max(0, (e.clientX - box.left) / box.width), 1) * total;
+            let k = parts.findIndex((p, n) => n == parts.length - 1 || pos < parts[n + 1].at);
+            show(k, Math.min(pos - parts[k].at, parts[k].b - parts[k].a - 1 / fps));
+        };
+        track.addEventListener('mousedown', e => {
+            let was = playing;
+            stop();
+            seek(e);
+            let up = () => {
+                document.removeEventListener('mousemove', seek);
+                document.removeEventListener('mouseup', up);
+                if (was && this.big === big) {
+                    toggle();
+                }
+            };
+            document.addEventListener('mousemove', seek);
+            document.addEventListener('mouseup', up);
+        });
+        pp.addEventListener('click', toggle);
+        videos.forEach(v => v.addEventListener('click', toggle));
+        show(0, 0);
+        toggle();
+        look();
     }
 });
 

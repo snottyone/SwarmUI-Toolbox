@@ -147,3 +147,11 @@
 #vsp .vsp-crop .cf i[data-c="10"] { right: 0; top: 0; cursor: nesw-resize; }
 #vsp .vsp-crop .cf i[data-c="01"] { left: 0; bottom: 0; cursor: nesw-resize; }
 #vsp .vsp-crop .cf i[data-c="11"] { right: 0; bottom: 0; cursor: nwse-resize; }
+#vsp .vsp-big video.lead { z-index: 1; }
+#vsp .vsp-big .vsp-wait { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; color: #aaa; }
+#vsp .vsp-film { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--background-panel, #202020); font-size: 12px; }
+#vsp .vsp-film .track { flex: 1; display: flex; gap: 2px; height: 26px; position: relative; cursor: pointer; user-select: none; }
+#vsp .vsp-film .track div { min-width: 0; overflow: hidden; white-space: nowrap; padding: 0 4px; line-height: 26px; background: #3a3a3a; color: #bbb; border-radius: 2px; }
+#vsp .vsp-film .track div.on { background: #4d5d78; color: #fff; }
+#vsp .vsp-film .track i { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
+#vsp .vsp-film .time { min-width: 80px; text-align: right; color: var(--text-soft, #aaa); }
