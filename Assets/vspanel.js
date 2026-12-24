@@ -25,6 +25,7 @@ class VSPanelUI {
         this.DEFAULT_MODEL ='MiniMax/MiniMax_H3_pruned_fp8_scaled_-_fl2va_pruned_fp8_scaled.safetensors';
         this.MARKER = /\{(@?)([A-Za-z_][A-Za-z0-9_]*)(?:=([^}]*))?\}/g;
         this.EMPTY = '\x00';
+        this.FREED = '; the framing is not kept.'; // the end of next_clip's Kept line, see framingLine
         this.HELD = 'vst-browser-media:';
         this.goodMedia = new Set(); // handle + file name of pictures VideoStages has in this page
         this.fillTries = {};
@@ -552,7 +553,8 @@ class VSPanelUI {
         return vals[field.name] ?? field.def;
     }
 
-    renderClip(f, continued = false) {
+    /** freed = false: next_clip without "the framing is not kept" (a clip that continues; a text from before the template had it). */
+    renderClip(f, continued = false, freed = true) {
         if (f.template == this.RAW) {
             return (f.raw || '').trim();
         }
@@ -562,7 +564,28 @@ class VSPanelUI {
         }
         let fields = {};
         this.fieldsOf(text).forEach(fl => fields[(fl.project ? '@' : '') + fl.name] = fl);
-        return this.tidy(text.replace(this.MARKER, (all, at, name) => (`${this.valueOf(fields[(at == '@' ? '@' : '') + name], f)}`.trim() || this.EMPTY)));
+        return this.framingLine(this.tidy(text.replace(this.MARKER, (all, at, name) => (`${this.valueOf(fields[(at == '@' ? '@' : '') + name], f)}`.trim() || this.EMPTY))), freed);
+    }
+
+    /** "the framing is not kept" is what lets H3 leave the picture's framing; without it the Shot field is followed only now and then (owner's own
+     * clips measured 2026-12-24: with it 42 of 44 left the picture's framing, without 12 of 29). The template writes it, except where Kept
+     * itself says something about the framing or the camera position. */
+    framingLine(text, freed) {
+        return text.split('\n').map(line => {
+            if (!line.endsWith(this.FREED)) {
+                return line;
+            }
+            let own = line.slice(0, -this.FREED.length);
+            if (!freed || /framing|camera position/i.test(own)) {
+                return own;
+            }
+            return / -$/.test(own) ? own + this.FREED.slice(1) : own.replace(/[\s.;,]+$/, '') + this.FREED;
+        }).join('\n');
+    }
+
+    /** Did the panel itself write this text from the fields? Also the form from before next_clip said "the framing is not kept". */
+    isOwnText(body, f, continued) {
+        return body == this.renderClip(f, continued).trim() || (!continued && body == this.renderClip(f, false, false).trim());
     }
 
     newFields(template, previous) {
@@ -615,8 +638,12 @@ class VSPanelUI {
             if (f?.template != 'next_clip' || !this.templates[this.CONTINUED]) {
                 return;
             }
-            let continued = this.isContinued(i, doc);
-            if (this.clipBody(i) === this.renderClip(f, !continued).trim()) {
+            let continued = this.isContinued(i, doc), body = this.clipBody(i), bare = this.renderClip(f, false, false).trim();
+            if (body === this.renderClip(f, continued).trim()) {
+                return;
+            }
+            // a kept version keeps the text it was made with, also one from before "the framing is not kept"
+            if (body === this.renderClip(f, !continued).trim() || (body === bare && (continued || !this.isVersion(this.takesOf(clip.id).view)))) {
                 this.setClipBody(i, this.renderClip(f, continued));
                 changed = true;
             }
@@ -629,7 +656,7 @@ class VSPanelUI {
     /** Clip i's text for the Comfy workflow: there the frames are locked and no <Video 1> is handed over, so without those lines. */
     workflowText(i, doc) {
         let f = this.proj.fields[doc.clips[i].id], body = this.clipBody(i);
-        return f?.template == 'next_clip' && body === this.renderClip(f, true).trim() ? this.renderClip(f).trim() : body;
+        return f?.template == 'next_clip' && body === this.renderClip(f, true).trim() ? this.renderClip(f, false, false).trim() : body;
     }
 
     // ---------- pictures ----------
@@ -2105,8 +2132,11 @@ class VSPanelUI {
                 + `<div class="vsp-f full"><label>Clip prompt</label><textarea rows="10" data-raw="1" data-box="${clip.id}:raw">${this.esc(txt)}</textarea></div>`;
             return this.fold('prompt', `Prompt · Clip ${i}`, 'text', inner);
         }
-        let rendered = this.renderClip(f, this.isContinued(i, this.readDoc()));
-        let outside = body !== null && body != rendered.trim();
+        let continued = this.isContinued(i, this.readDoc()), rendered = this.renderClip(f, continued);
+        let outside = body !== null && !this.isOwnText(body, f, continued);
+        if (body !== null && !outside) {
+            rendered = body; // an older version's own text
+        }
         let inner = `<div class="vsp-grid"><div class="vsp-f"><label>Template</label><select data-tmpl="1">${this.opts(tmplOpts, f.template)}</select></div>${this.copyPromptHtml(i)}</div>`;
         if (f.template == this.RAW) {
             inner += `<div class="vsp-f full"><label>Clip prompt</label><textarea rows="10" data-raw="1" data-box="${clip.id}:raw">${this.esc(f.raw || '')}</textarea></div>`;
@@ -2193,7 +2223,7 @@ class VSPanelUI {
             part = `<div class="vsp-f full"><div class="vsp-startpart"><button class="vsp-btn small" data-cropstart="1" title="Drag a frame in the film's shape over the picture: the clip starts on that part">Choose part…</button>`
                 + `<span class="vsp-soft">${crop ? this.cropText(crop, this.filmSize(doc).size) : 'whole picture'}</span></div>`
                 + (crop ? `<div class="vsp-part" style="aspect-ratio:${crop.width}/${crop.height}" title="The clip starts on this"><img data-pic="${this.esc(crop.picture)}" data-part="${crop.x} ${crop.y} ${crop.width} ${crop.height}" alt=""></div>` : '')
-                + (i > 0 && this.proj.fields[clip.id]?.template == 'next_clip' ? `<div class="vsp-hint">The template next_clip calls the picture only a reference. first_clip tells H3 that the clip starts on it.</div>` : '') + `</div>`;
+                + (i > 0 && this.proj.fields[clip.id]?.template == 'next_clip' ? `<div class="vsp-hint">The template next_clip says that the picture's framing is not kept. first_clip tells H3 that the clip starts on it.</div>` : '') + `</div>`;
         }
         else if (on) {
             part = `<div class="vsp-f full"><div class="vsp-hint">No picture in References yet.</div></div>`;

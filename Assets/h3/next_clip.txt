@@ -1,5 +1,5 @@
 retention_analysis:
-<Picture 1> ({subjects}): {retention=partially_preserved} - {kept}
+<Picture 1> ({subjects}): {retention=partially_preserved} - {kept}; the framing is not kept.
 integrated_multimodal_description: {style=Cinematic} {shot} [Shot 1] {angle}. {camera} {action}
 overall_soundscape: {sound}
 non_diegetic_music: {music=N/A}

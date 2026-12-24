@@ -191,7 +191,8 @@ Object.assign(VSPanelUI.prototype, {
         t.view = take;
         this.writeDoc(doc);
         let f = snap.fields;
-        this.setClipBody(i, f && f.template != this.RAW && this.renderClip(f).trim() == snap.text ? this.renderClip(f, this.isContinued(i, doc)) : snap.text);
+        let continued = this.isContinued(i, doc); // a clip that continues gets its lines again, any other the text it was made with
+        this.setClipBody(i, continued && f && f.template != this.RAW && [this.renderClip(f).trim(), this.renderClip(f, false, false).trim()].includes(snap.text) ? this.renderClip(f, true) : snap.text);
         this.markDirty();
         if (problems.length) {
             this.fail(`MoviePanel, Clip ${i} ${this.shortName(take)}:\n` + problems.join('\n'));
@@ -896,7 +897,7 @@ Object.assign(VSPanelUI.prototype, {
                     made.values[name] = source.values?.[name] ?? '';
                 }
             }
-            if (body && body != this.renderClip(source, this.isContinued(from, doc)).trim()) {
+            if (body && !this.isOwnText(body, source, this.isContinued(from, doc))) {
                 this.fail(`MoviePanel: Clip ${from}'s prompt was changed outside the panel. Its fields were copied, not that text.`);
             }
         }
