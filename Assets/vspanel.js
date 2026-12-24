@@ -1140,7 +1140,7 @@ class VSPanelUI {
     /** ComfyUI's lists for the workflow, from this Swarm's own ComfyUI. own = for the Toolbox's own nodes, not for the node pack. */
     async comfyLists(own = false) {
         let info = async node => {
-            let answer = await fetch(`/ComfyBackendDirect/object_info/${node}`);
+            let answer = await fetch(`/ComfyBackendDirect/api/object_info/${node}`);
             if (!answer.ok) {
                 throw new Error(`ComfyUI did not answer (${answer.status}) - is it running?`);
             }
@@ -1170,7 +1170,7 @@ class VSPanelUI {
         let form = new FormData();
         form.append('image', await (await fetch(await this.image(path))).blob(), this.baseName(path));
         form.append('type', 'input');
-        let answer = await fetch('/ComfyBackendDirect/upload/image', { method: 'POST', body: form });
+        let answer = await fetch('/ComfyBackendDirect/api/upload/image', { method: 'POST', body: form });
         if (!answer.ok) {
             throw new Error(`ComfyUI did not take the picture ${this.baseName(path)} (${answer.status}).`);
         }
@@ -1181,7 +1181,7 @@ class VSPanelUI {
     /** A workflow in ComfyUI's own list, the Workflows bar on the left of the Comfy tab (owner 2026-12-23: "why not where i can load them
      * easily in swarm comfy tab?"). ComfyUI reads that list when the page loads and on the round arrow above it. */
     workflowUrl(name) {
-        return `/ComfyBackendDirect/userdata/${encodeURIComponent(`workflows/${name}.json`)}`;
+        return `/ComfyBackendDirect/api/userdata/${encodeURIComponent(`workflows/${name}.json`)}`;
     }
 
     async workflowExists(name) {
@@ -2192,6 +2192,7 @@ class VSPanelUI {
         if (on && this.firstPicture(clip)) {
             part = `<div class="vsp-f full"><div class="vsp-startpart"><button class="vsp-btn small" data-cropstart="1" title="Drag a frame in the film's shape over the picture: the clip starts on that part">Choose part…</button>`
                 + `<span class="vsp-soft">${crop ? this.cropText(crop, this.filmSize(doc).size) : 'whole picture'}</span></div>`
+                + (crop ? `<div class="vsp-part" style="aspect-ratio:${crop.width}/${crop.height}" title="The clip starts on this"><img data-pic="${this.esc(crop.picture)}" data-part="${crop.x} ${crop.y} ${crop.width} ${crop.height}" alt=""></div>` : '')
                 + (i > 0 && this.proj.fields[clip.id]?.template == 'next_clip' ? `<div class="vsp-hint">The template next_clip calls the picture only a reference. first_clip tells H3 that the clip starts on it.</div>` : '') + `</div>`;
         }
         else if (on) {
@@ -3110,6 +3111,11 @@ class VSPanelUI {
     wire() {
         let root = this.root;
         root.querySelectorAll('[data-pic]').forEach(img => this.image(img.dataset.pic).then(src => img.src = src, e => img.alt = e.message));
+        // the chosen part of a start picture: the whole picture behind an opening of the part's shape
+        root.querySelectorAll('[data-part]').forEach(img => img.addEventListener('load', () => {
+            let [x, y, w, h] = img.dataset.part.split(' ').map(Number);
+            Object.assign(img.style, { width: `${img.naturalWidth / w * 100}%`, height: `${img.naturalHeight / h * 100}%`, left: `${-x / w * 100}%`, top: `${-y / h * 100}%` });
+        }));
         root.querySelectorAll('textarea[data-box]').forEach(box => {
             let h = this.boxh[box.dataset.box];
             if (h) {

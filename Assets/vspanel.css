@@ -127,6 +127,8 @@
 #vsp .vsp-big video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #111; }
 /* Choose part: the frame in the film's shape over the start picture */
 #vsp .vsp-startpart { display: flex; gap: 10px; align-items: center; }
+#vsp .vsp-part { position: relative; overflow: hidden; width: 100%; max-width: 420px; margin-top: 6px; border-radius: 4px; background: #111; }
+#vsp .vsp-part img { position: absolute; max-width: none; max-height: none; }
 #vsp .vsp-crop { flex: 1; min-height: 0; margin: 12px; display: flex; align-items: center; justify-content: center; overflow: hidden; user-select: none; cursor: crosshair; }
 #vsp .vsp-crop .cp { position: relative; flex: none; overflow: hidden; }
 #vsp .vsp-crop img { display: block; width: 100%; height: 100%; }

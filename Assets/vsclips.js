@@ -692,7 +692,7 @@ Object.assign(VSPanelUI.prototype, {
 
     /** Our own nodes read the file; no run is needed, so it also works while something is being made. */
     async comfyVideo(call, data) {
-        let answer = await fetch(`/ComfyBackendDirect/toolbox_h3/${call}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+        let answer = await fetch(`/ComfyBackendDirect/api/toolbox_h3/${call}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
         if (answer.status == 404 || answer.status == 405) {
             throw new Error('ComfyUI does not have the Toolbox\'s new nodes yet: restart Swarm.');
         }
@@ -771,7 +771,7 @@ Object.assign(VSPanelUI.prototype, {
 
     /** Is the run still somewhere: in ComfyUI's queue (its folder is in the workflow) or in Swarm on its way there? */
     async runAlive(run) {
-        let answer = await fetch('/ComfyBackendDirect/queue', { cache: 'no-store' });
+        let answer = await fetch('/ComfyBackendDirect/api/queue', { cache: 'no-store' });
         if (!answer.ok) {
             throw new Error(`ComfyUI's queue did not answer (${answer.status})`);
         }
