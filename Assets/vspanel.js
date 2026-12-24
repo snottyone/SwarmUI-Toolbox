@@ -106,7 +106,7 @@ class VSPanelUI {
     }
 
     freshProject() {
-        return { name: '', note: '', pictures: [], project_fields: {}, fields: {}, media: {}, starts: {}, seeds: {}, dirty: false };
+        return { name: '', note: '', pictures: [], project_fields: {}, fields: {}, media: {}, starts: {}, seeds: {}, enabled: {}, dirty: false };
     }
 
     saveProj() {
@@ -876,6 +876,7 @@ class VSPanelUI {
         delete this.proj.takes?.[clip.id];
         delete this.proj.starts?.[clip.id];
         delete this.proj.seeds?.[clip.id];
+        delete this.proj.enabled?.[clip.id];
         this.sel = Math.min(this.sel, Math.max(0, doc.clips.length - 2));
         this.markDirty();
         this.render();
@@ -1084,6 +1085,7 @@ class VSPanelUI {
             takes: doc.clips.map(c => this.proj.takes?.[c.id] || null),
             starts: doc.clips.map(c => this.proj.starts?.[c.id] || null),
             seeds: doc.clips.map(c => this.proj.seeds?.[c.id] || null),
+            enabled: doc.clips.map(c => !!this.proj.enabled?.[c.id]),
             clips: doc.clips.map(c => this.proj.fields[c.id] || { template: this.RAW, raw: this.clipBody(doc.clips.indexOf(c)) || '' }),
             videostages: vs,
             prompt: this.promptInput().value
@@ -1798,7 +1800,7 @@ class VSPanelUI {
             }
             return c;
         });
-        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, perClip: file.per_clip === true, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, seeds: {}, run: null, line: [], dirty: false };
+        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, perClip: file.per_clip === true, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, seeds: {}, enabled: {}, run: null, line: [], dirty: false };
         try {
             if (file.videostages) {
                 let vs = file.videostages;
@@ -1844,6 +1846,9 @@ class VSPanelUI {
                 }
                 if (file.seeds?.[i]) {
                     proj.seeds[clip.id] = file.seeds[i];
+                }
+                if (file.enabled?.[i]) {
+                    proj.enabled[clip.id] = true;
                 }
             });
             if (file.run && proj.takes) {
@@ -3051,7 +3056,7 @@ class VSPanelUI {
             + `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle?.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>`
             + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button><button class="vsp-btn" data-act="workflow" title="Saves the project as a ComfyUI workflow with locked joins (node pack ComfyUI-H3-TimelineLongVideos) into the Comfy tab's Workflows bar">Save as Comfy workflow</button>`
             + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
-            + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button><button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">Generate without VS</button><button class="vsp-btn em big" data-act="generate">Generate</button><button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
+            + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makeenabled" title="Makes one new version of every clip that is switched to Enabled in the list on the left, in the film's order; a clip that continues goes on from the new version of the clip before">Make enabled clips</button><button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button><button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">Generate without VS</button><button class="vsp-btn em big" data-act="generate">Generate</button><button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
             + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button></div>`
             + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
@@ -3275,7 +3280,7 @@ class VSPanelUI {
             }
             return !!x;
         };
-        if (hit('seedlock', id => this.lockSeed(id)) || hit('seedroll', id => this.rollSeed(id)) || hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('delversion', name => this.deleteChip(name)) || hit('playversion', name => this.playChip(name)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil()) || hit('cropstart', () => this.chooseCrop()) || hit('livestop', () => this.liveStop(t.closest('[data-livestop]')))) {
+        if (hit('enclip', id => this.toggleEnabled(id)) || hit('seedlock', id => this.lockSeed(id)) || hit('seedroll', id => this.rollSeed(id)) || hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('delversion', name => this.deleteChip(name)) || hit('playversion', name => this.playChip(name)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil()) || hit('cropstart', () => this.chooseCrop()) || hit('livestop', () => this.liveStop(t.closest('[data-livestop]')))) {
             return;
         }
         if (t.matches('.vsp-pic img, .vsp-ref img')) {
@@ -3307,6 +3312,7 @@ class VSPanelUI {
         else if (act == 'workflow') this.saveWorkflow();
         else if (act == 'ownfilm') this.generateOwn();
         else if (act == 'makemissing') this.makeMissing(false);
+        else if (act == 'makeenabled') this.makeEnabled();
         else if (act == 'makefilm') this.makeMissing(true);
         else if (act == 'generate') {
             // owner: "clicking generate should close the panel"

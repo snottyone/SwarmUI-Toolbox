@@ -351,7 +351,7 @@ Object.assign(VSPanelUI.prototype, {
     /** The lower part of a clip's card in the left column. */
     cardVersion(clip, i, doc) {
         let v = this.picked(clip.id), video = VSWorkflow.isVideo(clip), done = (this.versionsOf(clip.id) || []).filter(x => x.done);
-        return `<div class="vsp-cardv">${v?.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="">` : ''}<div>${v ? `<div>${this.shortName(v.version)} · ${done.length} kept</div>` : ''}<div>${this.clipState(i, doc)}</div></div>`
+        return `<div class="vsp-cardv">${v?.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="">` : ''}<div>${v ? `<div>${this.shortName(v.version)} · ${done.length} kept</div>` : ''}<div>${this.clipState(i, doc)}</div></div>${video || clip.skipped ? '' : this.enabledHtml(clip)}`
             + `<button class="vsp-btn small" data-redo="${i}" title="${video ? 'Takes its source video as this clip' : v ? 'Makes one more version from what this clip\'s fields show' : 'Makes this clip'}">${video ? 'Use' : v ? 'Redo' : 'Make'}</button></div>`;
     },
 
@@ -507,6 +507,61 @@ Object.assign(VSPanelUI.prototype, {
                 }
             }
             this.queue([{ clip: clip.id, take: this.takesOf(clip.id).view }]);
+        }
+        catch (e) {
+            this.fail(`MoviePanel: nothing started: ${e.message}`);
+        }
+    },
+
+    // ---------- Enabled / Disabled, as in the Comfy timeline (owner 2026-12-24: "you cut the enable,disable, why would you do that"; "TWO CLIPS /
+    // esepically the CONTINUE ones i'm now doing") ----------
+
+    toggleEnabled(clipId) {
+        let on = this.proj.enabled ??= {};
+        if (on[clipId]) {
+            delete on[clipId];
+        }
+        else {
+            on[clipId] = true;
+        }
+        this.markDirty();
+        this.render(true);
+    },
+
+    enabledHtml(clip) {
+        let on = !!this.proj.enabled?.[clip.id];
+        return `<span class="vsp-en${on ? ' on' : ''}" data-enclip="${clip.id}" title="${on ? 'Enabled: Make enabled clips makes a new version of this clip. Click to switch off' : 'Disabled: Make enabled clips leaves this clip alone. Click to switch on'}">${on ? 'Enabled' : 'Disabled'}</span>`;
+    },
+
+    /** One new version of every enabled clip, from what its fields show, in the film's order. A clip that continues goes on from the new version
+     * of the clip before when that is enabled too (a finished version is ticked by itself), else from its ticked one. */
+    async makeEnabled() {
+        try {
+            if (!await this.versionsReady()) {
+                return;
+            }
+            let doc = this.readDoc(), clips = this.filmClips(doc), entries = [], wrong = [];
+            this.syncTakes(doc);
+            clips.forEach((clip, i) => {
+                if (!this.proj.enabled?.[clip.id] || VSWorkflow.isVideo(clip)) {
+                    return;
+                }
+                let before = clips[i - 1];
+                if (this.joinOf(i, doc).join == 'continue' && !entries.some(e => e.clip == before.id) && !this.picked(before.id) && !this.isRunning(before.id) && !this.isWaiting(before.id)) {
+                    wrong.push(`Clip ${i} continues Clip ${i - 1}, and that is not enabled and has no finished version`);
+                    return;
+                }
+                entries.push({ clip: clip.id, take: this.takesOf(clip.id).view });
+            });
+            if (wrong.length) {
+                this.fail(`MoviePanel: nothing started:\n${wrong.join('\n')}`);
+                return;
+            }
+            if (!entries.length) {
+                this.fail('MoviePanel: no clip is enabled. Click "Disabled" on a clip in the list on the left to switch it on.');
+                return;
+            }
+            this.queue(entries);
         }
         catch (e) {
             this.fail(`MoviePanel: nothing started: ${e.message}`);
