@@ -9,6 +9,8 @@
  * proj.run           the clip being made: {clip, key, version, folder}
  * proj.line          what waits for it: {clip, take} or {film: true}
  *
+ * A version can also be a finished video (info.video = the file it was copied from).
+ *
  * The fields always show the clip's 'view'. A version never changes: as soon as the fields differ from it, they are a new draft.
  */
 Object.assign(VSPanelUI.prototype, {
@@ -237,6 +239,9 @@ Object.assign(VSPanelUI.prototype, {
             return null;
         }
         let { join, lock } = this.joinOf(i, doc), from = v.info.from;
+        if (v.info.video && join == 'continue') {
+            return `is a finished video and cannot continue Clip ${i - 1}, set the join to cut or crossfade`;
+        }
         if (join != 'continue') {
             return from ? `was made to continue Clip ${i - 1}, now the join is a ${join}` : null;
         }
@@ -283,7 +288,7 @@ Object.assign(VSPanelUI.prototype, {
         let run = this.isRunning(clip.id) ? this.proj.run : null;
         let chips = versions.map(v => {
             let running = run?.version == v.version, pick = t.pick == v.version && v.done;
-            let under = running ? 'running…' : v.done ? (v.minutes === undefined ? '' : `${v.minutes} min`) : 'stopped';
+            let under = running ? 'running…' : v.info?.video ? 'finished video' : v.done ? (v.minutes === undefined ? '' : `${v.minutes} min`) : 'stopped';
             return `<div class="vsp-take${t.view == v.version ? ' on' : ''}${running ? ' runs' : ''}" data-take="${v.version}" title="${v.done ? 'Shows its prompt and settings and plays it' : 'Shows its prompt and settings'}">`
                 + (v.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="">` : '<div class="noimg"></div>') + `<div>${this.shortName(v.version)}${pick ? ' ✓' : ''}</div><small>${under}</small></div>`;
         });
@@ -291,12 +296,24 @@ Object.assign(VSPanelUI.prototype, {
             chips.push(...t.drafts.map((d, n) => `<div class="vsp-take next${t.view == d.id ? ' on' : ''}" data-take="${d.id}" title="Prepared, not made yet"><span class="vsp-x" data-deldraft="${d.id}" title="Throw this one away">✕</span>`
                 + `<div class="noimg"></div><div>next${n ? ` ${n + 1}` : ''}</div><small>not made</small></div>`));
         }
-        let why = this.outdated(i, doc), pencil = run && t.view == run.version;
+        let why = this.outdated(i, doc), film = this.picked(clip.id)?.info, pencil = run && t.view == run.version;
         return (chips.length ? `<div class="vsp-takes">${chips.join('')}</div>` : '')
-            + (why ? `<div class="vsp-warn">⚠ ${this.shortName(t.pick)} is outdated: ${this.esc(why)}.</div>` : '')
+            + (why ? `<div class="vsp-warn">⚠ ${this.shortName(t.pick)} ${film.video ? '' : 'is outdated: '}${this.esc(why)}.</div>` : '')
+            + (film?.video ? `<div class="vsp-hint">${this.shortName(t.pick)} ✓ ${this.esc(this.videoLine(film, doc))}</div>` : '')
             + `<div class="vsp-takeact"><button class="vsp-btn em" data-redo="${i}">${versions.some(v => v.done) ? 'Redo this clip' : 'Make this clip'}</button>`
             + (pencil ? `<button class="vsp-btn" data-pencil="1" title="Prepare the next prompt while this one is running">✎</button><span class="vsp-soft">${this.shortName(run.version)} is running, its fields are locked</span>` : '')
-            + (run && !pencil && !this.isVersion(t.view) ? `<span class="vsp-amber">✎ next prompt, ${this.shortName(run.version)} is running</span>` : '') + `</div>`;
+            + (run && !pencil && !this.isVersion(t.view) ? `<span class="vsp-amber">✎ next prompt, ${this.shortName(run.version)} is running</span>` : '')
+            + `<button class="vsp-btn" data-askvideo="1" title="Takes a video that is already made (an mp4) as a version of this clip, nothing is made again">Use a finished video</button></div>`
+            + (this.videoFor == clip.id ? `<div class="vsp-takeact"><input type="text" data-videopath="1" style="flex:1" value="${this.esc(this.videoPath || '')}" placeholder="Full path of the mp4">`
+                + `<button class="vsp-btn em" data-takevideo="1">${this.takingVideo ? 'Taking it…' : 'Take it'}</button></div>` : '');
+    },
+
+    /** What a finished video is, and what of it does not fit the film. */
+    videoLine(info, doc) {
+        let { size } = this.filmSize(doc);
+        return `is a finished video: ${info.made.video}, ${info.made.length} frames (${(info.made.length / VSWorkflow.FPS).toFixed(1)} s), ${info.width} × ${info.height}`
+            + (Math.abs(info.fps - VSWorkflow.FPS) > 0.05 ? `. It has ${info.fps} frames per second, the film ${VSWorkflow.FPS}: frames are repeated or left out` : '')
+            + (info.width != size.width || info.height != size.height ? `. The project is ${size.width} × ${size.height}: set it to the video's size, else the clips do not go together` : '');
     },
 
     /** Locks the fields of the running version, amber frame around a [next] that is written meanwhile. */
@@ -348,7 +365,7 @@ Object.assign(VSPanelUI.prototype, {
             if (!await this.versionsReady()) {
                 return;
             }
-            let doc = this.readDoc(), clips = this.filmClips(doc), anew = new Set(), entries = [];
+            let doc = this.readDoc(), clips = this.filmClips(doc), anew = new Set(), entries = [], wrong = [];
             this.syncTakes(doc);
             clips.forEach((clip, i) => {
                 let t = this.takesOf(clip.id), picked = this.picked(clip.id);
@@ -359,6 +376,10 @@ Object.assign(VSPanelUI.prototype, {
                         return;
                     }
                 }
+                else if (picked?.info.video && this.outdated(i, doc)) {
+                    wrong.push(`Clip ${i} ${this.outdated(i, doc)}`); // making something in its place would not be what was asked for
+                    return;
+                }
                 else if (picked && !this.outdated(i, doc) && !(this.joinOf(i, doc).join == 'continue' && anew.has(i - 1))) {
                     return;
                 }
@@ -366,6 +387,10 @@ Object.assign(VSPanelUI.prototype, {
                 // a prepared [next] in the fields, else the picked version once more
                 entries.push({ clip: clip.id, take: picked && this.isVersion(t.view) ? t.pick : t.view });
             });
+            if (wrong.length) {
+                this.fail(`MoviePanel: nothing started:\n${wrong.join('\n')}`);
+                return;
+            }
             if (film) {
                 if (!clips.length) {
                     this.fail('MoviePanel: there is no clip to make a film from.');
@@ -444,6 +469,15 @@ Object.assign(VSPanelUI.prototype, {
         }
     },
 
+    /** The project gets its folder with the first version. */
+    ownFolder() {
+        if (!this.proj.film) {
+            this.proj.film = this.newKey('f');
+            this.versions = {};
+            this.versionsFilm = this.proj.film;
+        }
+    },
+
     async startClip(entry) {
         let proj = this.proj, doc = this.readDoc(), i = doc.clips.findIndex(c => c.id == entry.clip);
         if (i < 0) {
@@ -492,11 +526,7 @@ Object.assign(VSPanelUI.prototype, {
             c.seed = Math.floor(Math.random() * 2147483647);
         }
         let pictures = await this.picturesToComfy([c]);
-        if (!proj.film) {
-            proj.film = this.newKey('f');
-            this.versions = {};
-            this.versionsFilm = proj.film;
-        }
+        this.ownFolder();
         let info = { snap, made: c, width: size.width, height: size.height, shift, negative, files, from };
         let d = await this.request('VSPanelClipNew', { film: proj.film, clip: t.key, data: JSON.stringify(info) });
         if (proj !== this.proj) {
@@ -512,7 +542,7 @@ Object.assign(VSPanelUI.prototype, {
         proj.run = { clip: entry.clip, key: t.key, version: d.version, folder: d.folder };
         this.quiet = 0;
         this.markDirty();
-        let workflow = VSWorkflow.film({ clips: [c], files, pictures, width: size.width, height: size.height, shift, negative, folder: d.folder, from: before?.folder });
+        let workflow = VSWorkflow.film({ clips: [c], files, pictures, width: size.width, height: size.height, shift, negative, folder: d.folder, from: before?.folder, fromVideo: !!before?.info.video });
         this.toSwarm(workflow, [c], { width: size.width, height: size.height, shift, files, keep: false });
         return true;
     },
@@ -543,7 +573,7 @@ Object.assign(VSPanelUI.prototype, {
             this.fail('MoviePanel: no film:\n' + problems.join('\n'));
             return false;
         }
-        let { width, height, shift } = kept[0].info;
+        let { width, height } = kept[0].info, shift = kept.find(v => !v.info.video)?.info.shift;
         this.toSwarm(VSWorkflow.keptFilm({ clips, folders: kept.map(v => v.folder), files }), clips, { width, height, shift, files, keep: true });
         return true;
     },
@@ -556,14 +586,103 @@ Object.assign(VSPanelUI.prototype, {
             for (let key of Object.keys(input)) {
                 delete input[key];
             }
+            let shown = clips.find(c => !c.video) || clips[0]; // a finished video may not say what it was made with
             // model, seed, size and text are only for Swarm's display, the file's name and its info; ComfyUI gets everything from the workflow.
-            // The model is Clip 0's: the page's own Model field showed one that was not in the film at all (owner 2026-12-24).
+            // The model is the first clip's: the page's own Model field showed one that was not in the film at all (owner 2026-12-24).
             Object.assign(input, {
-                images: 1, comfyworkflowraw: JSON.stringify(workflow), noloadmodels: true, seed: clips[0].seed, width, height,
-                prompt: clips.map(c => c.text).join('\n\n'), model: clips[0].model.replace(/\\/g, '/').replace(/\.safetensors$/i, ''),
+                images: 1, comfyworkflowraw: JSON.stringify(workflow), noloadmodels: true, seed: shown.seed, width, height,
+                prompt: clips.map(c => c.text).filter(x => x).join('\n\n'), ...(shown.model ? { model: shown.model.replace(/\\/g, '/').replace(/\.safetensors$/i, '') } : {}),
                 extra_metadata: { film_clips: VSWorkflow.filmInfo(clips, shift, files) }, ...(keep ? {} : { donotsave: true })
             });
         });
+    },
+
+    // ---------- a finished video as a clip (owner 2026-12-24: "also i could use the already done ones as clip0 / the FINISHED ones") ----------
+
+    /** "Use a finished video": opens or closes the line for its path. */
+    askVideo() {
+        let id = this.readDoc().clips[this.sel].id;
+        this.videoFor = this.videoFor == id ? null : id;
+        this.videoPath = '';
+        this.render(true);
+        this.root.querySelector('[data-videopath]')?.focus();
+    },
+
+    /** Our own nodes read the file; no run is needed, so it also works while something is being made. */
+    async comfyVideo(call, data) {
+        let answer = await fetch(`/ComfyBackendDirect/toolbox_h3/${call}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+        if (answer.status == 404 || answer.status == 405) {
+            throw new Error('ComfyUI does not have the Toolbox\'s new nodes yet: restart Swarm.');
+        }
+        let d = answer.ok ? await answer.json() : { error: `ComfyUI did not answer (${answer.status})` };
+        if (d.error) {
+            throw new Error(d.error);
+        }
+        return d;
+    },
+
+    /** Copies the video into a new version of the clip and ticks it. The clip's fields stay as they are. */
+    async takeVideo() {
+        let box = this.root.querySelector('[data-videopath]'), typed = box?.value.trim();
+        if (!typed || this.takingVideo) {
+            return;
+        }
+        let proj = this.proj, clipId = this.videoFor;
+        this.takingVideo = true;
+        this.videoPath = typed;
+        this.root.querySelector('[data-takevideo]').textContent = 'Taking it…';
+        try {
+            if (!await this.versionsReady()) {
+                return;
+            }
+            let path = this.localPath(typed), look = await this.comfyVideo('look', { path });
+            let doc = this.readDoc(), i = doc.clips.findIndex(c => c.id == clipId);
+            if (proj !== this.proj || i < 0) {
+                throw new Error('the clip is no longer there');
+            }
+            let swarm = {}, name = this.baseName(path);
+            if (look.comment.startsWith('{')) { // what Swarm noted in it; other programs write what they like there
+                try {
+                    swarm = JSON.parse(look.comment);
+                }
+                catch (e) {
+                    this.fail(`MoviePanel: ${name} is taken, but what it was made with could not be read from it: ${e.message}`);
+                }
+            }
+            let was = swarm.sui_image_params || {};
+            this.ownFolder();
+            let t = this.takesOf(clipId), info = {
+                snap: this.snapOf(i, doc), video: path, width: look.width, height: look.height, fps: look.fps, from: null,
+                made: { index: i, video: name, length: look.frames, text: was.prompt || '', model: was.model || '', seed: was.seed ?? -1, of: swarm.sui_extra_data?.film_clips || [], loras: [], pictures: [] }
+            };
+            let version = await this.request('VSPanelClipNew', { film: proj.film, clip: t.key, data: JSON.stringify(info) });
+            try {
+                await this.comfyVideo('take', { path, folder: version.folder });
+            }
+            catch (e) {
+                await this.request('VSPanelClipDelete', { film: proj.film, clip: t.key, version: version.version });
+                throw e;
+            }
+            t.pick = version.version;
+            this.markDirty();
+            if (proj !== this.proj) {
+                return;
+            }
+            this.videoFor = null;
+            this.videoPath = '';
+            await this.loadVersions();
+            let v = this.version(clipId, version.version);
+            if (v && doc.clips[this.sel]?.id == clipId) {
+                this.playVersion(i, v);
+            }
+        }
+        catch (e) {
+            this.fail(`MoviePanel: the video was not taken: ${e.message}`);
+        }
+        finally {
+            this.takingVideo = false;
+            this.render(true);
+        }
     },
 
     // ---------- the running clip ----------
@@ -739,7 +858,7 @@ Object.assign(VSPanelUI.prototype, {
         let before = from && Object.values(this.versions).flat().find(x => x.done && x.info && x.folder.endsWith(`\\${from.key}\\${from.version}`));
         let el = document.createElement('div');
         el.className = 'vsp-big';
-        el.innerHTML = `<div class="bh"><span>Clip ${i} · ${this.shortName(v.version)}${before ? ` · starts 2 s before the join` : ''}</span><button class="vsp-btn small em" data-use="1">Use</button><button class="vsp-btn small" data-delver="1">Delete</button>`
+        el.innerHTML = `<div class="bh"><span>Clip ${i} · ${this.shortName(v.version)}${v.info?.video ? ` · ${this.esc(v.info.made.video)}` : ''}${before ? ` · starts 2 s before the join` : ''}</span><button class="vsp-btn small em" data-use="1">Use</button><button class="vsp-btn small" data-delver="1">Delete</button>`
             + `<button class="vsp-btn small" data-x="1" title="Close (Esc)">✕</button></div><div class="bm"><video controls></video></div>`;
         let big = this.big = { el, proj: this.proj, clip: clipId, version: v.version, urls: [] };
         let video = el.querySelector('video'), use = el.querySelector('[data-use]');

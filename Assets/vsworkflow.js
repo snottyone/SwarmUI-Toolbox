@@ -181,18 +181,22 @@ class VSWorkflow {
     /** What the film was made with, a line per clip, for the info Swarm saves with it. */
     static filmInfo(clips, shift, files = null) {
         let name = f => f.replace(/\\/g, '/').split('/').pop().replace(/\.safetensors$/i, '');
-        return clips.map((c, k) => [
+        let first = clips.find(c => !c.video);
+        return clips.map((c, k) => c.video ? [
+            `Clip ${c.index}${k ? `: ${c.join}${c.fade ? ` ${c.fade} frames` : ''}` : ''}`, `finished video ${c.video}`, `${c.length} frames`,
+            ...(c.of?.length ? [`made of: ${c.of.join(' | ')}`] : [])
+        ].join(', ') : [
             `Clip ${c.index}${k ? `: ${c.join}${c.fade || c.lock ? ` ${c.fade || c.lock} frames` : ''}` : ''}`,
             `${VSWorkflow.clipFrames(clips, k)} frames`, `${c.steps} steps`, `CFG ${c.cfg}`, `${c.sampler} + ${c.scheduler}`, `shift ${shift}`, `seed ${c.seed}`,
             name(c.model), c.loras.map(l => `LoRA ${name(l.name)} ${l.weight}`).join(', ') || 'no LoRA', ...(c.attention ? [`attention ${c.attention}`] : []), ...(c.sparse ? [`sparse attention ${c.sparse}`] : []),
-            ...(c.start ? ['starts with the picture itself'] : []), ...(files && !k ? [`VAE ${name(files.vae)}`] : [])
+            ...(c.start ? ['starts with the picture itself'] : []), ...(files && c == first ? [`VAE ${name(files.vae)}`] : [])
         ].join(', '));
     }
 
     /** The film as ComfyUI runs it (its API form), with ComfyUI's and Swarm's own nodes and the Toolbox's three (ComfyNodes/toolbox_h3):
      * every clip, each 'continue' locked to the end of the one before, then the film. Swarm runs it itself, so progress, moving preview,
      * Interrupt, saving and the Star are Swarm's. o = as for build(). With o.folder only one clip is made and kept in that folder; o.from = the
-     * folder of the kept clip that it goes on from. */
+     * folder of the kept clip that it goes on from, o.fromVideo = that one is a finished video. */
     static film(o) {
         let nodes = {}, made = {}, id = 100; // Swarm takes 1-99 (but 9) and 50000+ for intermediate results
         let add = (type, inputs) => {
@@ -203,7 +207,8 @@ class VSWorkflow {
         let clip = add('CLIPLoader', { clip_name: o.files.clip, type: 'minimax', device: 'default' });
         let vae = add('VAELoader', { vae_name: o.files.vae });
         let audioVae = add('VAELoader', { vae_name: o.files.audioVae });
-        let before = o.from ? add('ToolboxH3Load', { folder: o.from }) : null, list = null;
+        let before = !o.from ? null : o.fromVideo ? add('ToolboxH3VideoEnd', { vae, audio_vae: audioVae, folder: o.from, frames: o.clips[0].lock })
+            : add('ToolboxH3Load', { folder: o.from }), list = null;
         if (o.folder) {
             add('ToolboxH3Begin', { folder: o.folder });
         }
@@ -267,6 +272,10 @@ class VSWorkflow {
         let audioVae = add('VAELoader', { vae_name: o.files.audioVae });
         let list = null;
         o.clips.forEach((c, k) => {
+            if (c.video) {
+                list = add('ToolboxH3Video', { folder: o.folders[k], join: c.join, overlap: c.fade, ...(list ? { before: list } : {}) });
+                return;
+            }
             let latent = add('ToolboxH3Load', { folder: o.folders[k] });
             list = add('ToolboxH3Clip', { latent, join: c.join, overlap: c.fade || c.lock, ...(list ? { before: list } : {}) });
         });

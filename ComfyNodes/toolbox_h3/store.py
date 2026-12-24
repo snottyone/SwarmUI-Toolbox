@@ -2,6 +2,7 @@
 started = its run has begun, clip.safetensors = picture and sound as H3 made them, clip.mp4 and still.jpg = to look at."""
 
 import os
+import shutil
 
 import av
 import safetensors.torch
@@ -45,7 +46,27 @@ def load(folder):
 def save_video(folder, data, still):
     """still = [height, width, 3] bytes. The mp4 comes last: it says that the clip is done."""
     folder = place(folder)
+    save_still(folder, still)
+    write(os.path.join(folder, "clip.mp4"), data)
+
+
+def save_still(folder, still):
     small = av.VideoFrame.from_ndarray(still, format="rgb24").to_image()
     small.thumbnail((480, 480))
     small.convert("RGB").save(os.path.join(folder, "still.jpg"), quality=88)
-    write(os.path.join(folder, "clip.mp4"), data)
+
+
+def copy_video(folder, path, still):
+    """A finished video as the clip: a copy, the file itself stays as it is."""
+    folder = place(folder)
+    save_still(folder, still)
+    target = os.path.join(folder, "clip.mp4")
+    shutil.copyfile(path, target + ".tmp")
+    os.replace(target + ".tmp", target)
+
+
+def video(folder):
+    path = os.path.join(place(folder), "clip.mp4")
+    if not os.path.isfile(path):
+        raise ValueError(f"Toolbox H3: there is no video in {folder}")
+    return path

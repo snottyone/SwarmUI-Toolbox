@@ -1222,6 +1222,13 @@ class VSPanelUI {
 
     /** The open project (as it is on screen) in the form VSWorkflow needs, or null when it has something the workflow cannot do: that is on
      * screen then. own = for the Toolbox's own nodes. one = only clip one.index, with the prompt and settings of one.snap. */
+    /** The project's size, and the nearest one that H3 can make. */
+    filmSize(doc) {
+        let core = this.coreDims();
+        let wanted = doc.width >= 32 && doc.height >= 32 ? { width: doc.width, height: doc.height } : { width: core.width, height: core.height };
+        return { wanted, size: { width: Math.round(wanted.width / 32) * 32, height: Math.round(wanted.height / 32) * 32 } };
+    }
+
     async workflowParts(own = false, one = null) {
         let doc = this.readDoc();
         if (one) {
@@ -1263,9 +1270,7 @@ class VSPanelUI {
             this.fail(`MoviePanel: ${own ? 'nothing started' : 'no workflow saved'}. The workflow cannot do this:\n` + problems.join('\n'));
             return null;
         }
-        let core = this.coreDims();
-        let wanted = doc.width >= 32 && doc.height >= 32 ? { width: doc.width, height: doc.height } : { width: core.width, height: core.height };
-        let size = { width: Math.round(wanted.width / 32) * 32, height: Math.round(wanted.height / 32) * 32 };
+        let { wanted, size } = this.filmSize(doc);
         return { clips, files, negative, size, wanted, seed, randomSeed, shift: parseFloat(on('sigmashift') ?? '12') };
     }
 
@@ -3028,7 +3033,8 @@ class VSPanelUI {
             }
             return !!x;
         };
-        if (hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil())) {
+        if (hit('redo', i => this.redo(parseInt(i))) || hit('deldraft', id => this.deleteDraft(id)) || hit('take', take => this.clickTake(take)) || hit('pencil', () => this.pencil())
+            || hit('askvideo', () => this.askVideo()) || hit('takevideo', () => this.takeVideo())) {
             return;
         }
         if (t.matches('.vsp-pic img, .vsp-ref img')) {
@@ -3204,6 +3210,10 @@ class VSPanelUI {
         if (t.dataset.same) {
             this.proj.perClip = !t.checked; // for the open project, not in its file: a project always opens with it on
             this.saveProj();
+            return;
+        }
+        if (t.dataset.videopath) {
+            this.takeVideo();
             return;
         }
         if (t.dataset.startpic) {

@@ -1,6 +1,7 @@
 """The Toolbox's own H3 nodes: a clip that goes on where the one before ends, and one film out of several clips.
 Everything else of a clip (text, pictures, sampling) is done by ComfyUI's and SwarmUI's own nodes."""
 
+import asyncio
 import struct
 import time
 
@@ -8,9 +9,10 @@ import comfy.model_management
 import comfy.nested_tensor
 import comfy.utils
 import torch
+from aiohttp import web
 from server import BinaryEventTypes, PromptServer
 
-from . import film, store, timeline
+from . import film, store, timeline, video as finished
 
 FINISHED_VIDEO = 12346  # SwarmUI: a "progress" of this size says that a finished video comes next
 MP4 = 5                 # SwarmUI's number for the format
@@ -32,7 +34,7 @@ def film_sound(clips, places, total, audio_vae):
         raise ValueError(f"Toolbox H3: the audio VAE makes {rate} samples per second, H3's makes {timeline.RATE}")
     sound = None
     for clip, place in zip(clips, places):
-        wave = audio_vae.decode(clip["audio"]).movedim(-1, 1)[0].float().cpu()
+        wave = finished.sound(clip["file"]) if "file" in clip else audio_vae.decode(clip["audio"]).movedim(-1, 1)[0].float().cpu()
         if sound is None:
             sound = torch.zeros(wave.shape[0], timeline.sample_at(total))
         timeline.add_sound(sound, wave, place)
@@ -46,8 +48,11 @@ def make_video(clips, vae, audio_vae, crf, seen=None):
     sound = film_sound(clips, places, total, audio_vae)
 
     def load(i):
-        images = vae.decode(clips[i]["video"])
-        images = images.reshape(-1, *images.shape[-3:])
+        if "file" in clips[i]:
+            images = finished.pictures(clips[i]["file"])
+        else:
+            images = vae.decode(clips[i]["video"])
+            images = images.reshape(-1, *images.shape[-3:])
         if images.shape[0] != clips[i]["frames"]:
             raise ValueError(f"Toolbox H3: clip {i + 1} came out with {images.shape[0]} frames instead of {clips[i]['frames']}")
         if seen:
@@ -189,6 +194,56 @@ class ToolboxH3Clip:
         return ([*(before or []), clip],)
 
 
+class ToolboxH3Video:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "folder": ("STRING", {"default": ""}),
+                "join": (["cut", "crossfade"], {"tooltip": "How it follows the clip before. Not used for the first clip. A finished video cannot continue another clip."}),
+                "overlap": ("INT", {"default": 0, "min": 0, "max": 243, "tooltip": "crossfade: its length in frames. cut: not used."}),
+            },
+            "optional": {"before": ("TOOLBOX_H3_CLIPS",)},
+        }
+
+    CATEGORY = "Toolbox/H3"
+    RETURN_TYPES = ("TOOLBOX_H3_CLIPS",)
+    FUNCTION = "add"
+    DESCRIPTION = "Adds a finished video that the MoviePanel took as a clip to the list for the film, with its own pictures and sound."
+
+    def add(self, folder, join, overlap, before=None):
+        path = store.video(folder)
+        clip = {"file": path, "frames": finished.look(path)["frames"], "join": join, "overlap": overlap}
+        return ([*(before or []), clip],)
+
+
+class ToolboxH3VideoEnd:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "vae": ("VAE",),
+            "audio_vae": ("VAE",),
+            "folder": ("STRING", {"default": ""}),
+            "frames": ("INT", {"default": 39, "min": 39, "max": 243, "step": 51, "tooltip": "As many as the next clip takes over."}),
+        }}
+
+    CATEGORY = "Toolbox/H3"
+    RETURN_TYPES = ("LATENT",)
+    FUNCTION = "encode"
+    DESCRIPTION = "The last frames of a finished video and their sound in H3's own form, for a clip that continues it."
+
+    def encode(self, vae, audio_vae, folder, frames):
+        images, wave, lead = finished.tail(store.video(folder), frames)
+        if images.shape[1] % 32 or images.shape[2] % 32:
+            raise ValueError(f"Toolbox H3: the video is {images.shape[2]} x {images.shape[1]}, H3 can only continue sizes in steps of 32")
+        video = vae.encode(images.float())
+        audio = audio_vae.encode(wave[None].movedim(1, -1))[..., lead:]
+        if video.shape[2] != timeline.video_steps_of(frames) or audio.shape[-1] != timeline.sound_step(frames):
+            raise ValueError(f"Toolbox H3: the end of the video became {video.shape[2]} and {audio.shape[-1]} steps instead of "
+                             f"{timeline.video_steps_of(frames)} and {timeline.sound_step(frames)}")
+        return ({"samples": comfy.nested_tensor.NestedTensor((video, audio))},)
+
+
 class ToolboxH3Film:
     @classmethod
     def INPUT_TYPES(cls):
@@ -215,12 +270,37 @@ class ToolboxH3Film:
 
 
 NODE_CLASS_MAPPINGS = {"ToolboxH3Begin": ToolboxH3Begin, "ToolboxH3Load": ToolboxH3Load, "ToolboxH3Keep": ToolboxH3Keep,
-                       "ToolboxH3Continue": ToolboxH3Continue, "ToolboxH3Clip": ToolboxH3Clip, "ToolboxH3Film": ToolboxH3Film}
+                       "ToolboxH3Continue": ToolboxH3Continue, "ToolboxH3Clip": ToolboxH3Clip, "ToolboxH3Video": ToolboxH3Video,
+                       "ToolboxH3VideoEnd": ToolboxH3VideoEnd, "ToolboxH3Film": ToolboxH3Film}
 NODE_DISPLAY_NAME_MAPPINGS = {
     "ToolboxH3Begin": "Toolbox H3: begin a clip",
     "ToolboxH3Load": "Toolbox H3: load a kept clip",
     "ToolboxH3Keep": "Toolbox H3: keep a clip",
     "ToolboxH3Continue": "Toolbox H3: continue a clip",
     "ToolboxH3Clip": "Toolbox H3: add a clip",
+    "ToolboxH3Video": "Toolbox H3: add a finished video",
+    "ToolboxH3VideoEnd": "Toolbox H3: the end of a finished video",
     "ToolboxH3Film": "Toolbox H3: film"
 }
+
+
+def answer(work):
+    """A call of the MoviePanel. What goes wrong goes back to it as text and is shown there."""
+    async def call(request):
+        try:
+            data = await request.json()
+            return web.json_response(await asyncio.get_running_loop().run_in_executor(None, work, data))
+        except Exception as e:
+            return web.json_response({"error": f"{e}" or type(e).__name__})
+    return call
+
+
+def take(data):
+    """Copies a finished video into the folder of a new version."""
+    finished.look(data["path"])
+    store.copy_video(data["folder"], data["path"], finished.middle(data["path"]))
+    return {"taken": True}
+
+
+PromptServer.instance.routes.post("/toolbox_h3/look")(answer(lambda data: finished.look(data["path"])))
+PromptServer.instance.routes.post("/toolbox_h3/take")(answer(take))

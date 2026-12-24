@@ -71,7 +71,9 @@ def plan(clips):
         before, last = clips[i - 1]["frames"], places[-1]
         end = last["frame"] + before
         if join == "continue":
-            locked_steps(before, overlap)  # checks that it fits
+            video_steps_of(overlap)  # checks it; the clip before can be a finished video of any length
+            if before < overlap:
+                raise ValueError(f"Toolbox H3: clip {i} has {before} frames, the next one takes over {overlap}")
             if frames <= overlap:
                 raise ValueError(f"Toolbox H3: clip {i + 1} has nothing new after the {overlap} frames it takes over")
             frame = end - overlap
