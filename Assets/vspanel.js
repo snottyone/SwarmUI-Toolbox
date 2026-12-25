@@ -3479,7 +3479,15 @@ class VSPanelUI {
         let clip = doc.clips[this.sel];
         let toggle = document.getElementById('input_group_content_videostages_toggle');
         let next = this.nextTemplate || (doc.clips.length ? 'next_clip' : 'first_clip');
-        let clips = doc.clips.map((c, i) => (i ? this.joinRow(doc.clips[i - 1], i - 1) : '') + this.clipCard(c, i, doc)).join('');
+        // clips joined by continue stand in one frame, always (owner 2026-12-25: "maybe put a border around them", "Always"): they are one
+        // block, in the film and when a card is dragged. The join row above a block's first clip, how the block begins, stays outside.
+        let clips = '';
+        for (let i = 0; i < doc.clips.length; i++) {
+            let [first, last] = this.chainOf(i, doc);
+            clips += (i ? this.joinRow(doc.clips[i - 1], i - 1) : '') + (last > first ? '<div class="vsp-chain" title="Joined by continue: these clips are one block">' : '')
+                + doc.clips.slice(first, last + 1).map((c, k) => (k ? this.joinRow(doc.clips[first + k - 1], first + k - 1) : '') + this.clipCard(c, first + k, doc)).join('') + (last > first ? '</div>' : '');
+            i = last;
+        }
         let left = this.cols.left || 330, mid = this.cols.mid || 640;
         this.page.innerHTML = `<div class="vsp-head"><span class="vsp-title">MoviePanel</span>`
             + (toggle ? `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>` : '')
@@ -3488,7 +3496,7 @@ class VSPanelUI {
             + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makeenabled" title="Makes one new version of every clip that is switched to Enabled in the list on the left, in the film's order; a clip that continues goes on from the new version of the clip before">Make enabled clips</button><button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><label class="vsp-toggle" title="On: the film is saved without a sound track, and the panel's players are silent. The clips keep their sound, so turning it off again needs no new clips."><input type="checkbox" data-nosound="1"${this.proj.noSound ? ' checked' : ''}> No sound</label><button class="vsp-btn big" data-act="playfilm" title="Plays the film from the ticked versions: joined exactly as Make film joins it, but not saved to Swarm's output. No clip is made; the first time it takes as long as the joining does.">▶ Play film</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button>${this.doneFilm?.proj === this.proj ? '<button class="vsp-btn em big" data-act="donefilm" title="Shows the film that Make film has just saved in the full view of Swarm itself, with the buttons your Swarm shows under it (Star among them)">▶ Finished film</button>' : ''}<button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">${this.hasVs() ? 'Generate without VS' : 'Generate'}</button>${this.hasVs() ? '<button class="vsp-btn em big" data-act="generate">Generate</button>' : ''}<button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
             + `<div data-filmspot="1"></div>`
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
-            + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button>${doc.clips.length ? `<button class="vsp-btn" data-act="addcontinue" title="A new clip that goes on from Clip ${doc.clips.length - 1}, with everything of it: prompt, length, settings, LoRAs and picture. The join is set to continue.">+ Continue</button>` : ''}</div>`
+            + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button>${doc.clips.length ? `<button class="vsp-btn" data-act="insertclip" title="A new clip right behind Clip ${this.sel}, from the template chosen here, with Clip ${this.sel}'s length, settings and LoRAs and no picture. It begins with a cut. To move a clip, drag its card.">+ Insert after Clip ${this.sel}</button>` : ''}${doc.clips.length ? `<button class="vsp-btn" data-act="addcontinue" title="A new clip that goes on from Clip ${doc.clips.length - 1}, with everything of it: prompt, length, settings, LoRAs and picture. The join is set to continue.">+ Continue</button>` : ''}</div>`
             + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
             + `<button class="vsp-btn small" data-act="picbox" style="margin-top:6px" title="Pick pictures from the Pic box">Pic box…</button> <button class="vsp-btn small" data-act="addpics" style="margin-top:6px" title="Add pictures by their paths">Add…</button><div class="vsp-paste"><textarea rows="3" placeholder="Picture paths, one per line"></textarea><button class="vsp-btn small" data-act="addpaths">Add these</button></div></div>`
             + `<div class="vsp-grip" data-grip="left"></div>`
@@ -3596,6 +3604,7 @@ class VSPanelUI {
         });
         this.growPrompt();
         root.querySelectorAll('.vsp-grip').forEach(grip => grip.addEventListener('mousedown', e => this.startDrag(e, grip)));
+        root.querySelectorAll('.vsp-clip[data-clip]').forEach(card => card.addEventListener('mousedown', e => this.cardDown(e, card)));
     }
 
     /** The viewer is a lightbox over the whole panel (owner 2026-12-25: "REALLY tedious to go through on the right, especially since they only
@@ -3763,6 +3772,9 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
             }
             return;
         }
+        if (this.dragged) {
+            return; // the end of dragging a clip's card
+        }
         let del = t.closest('[data-delclip]');
         if (del) {
             e.stopPropagation();
@@ -3802,6 +3814,11 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
             let pick = this.root.querySelector('[data-nexttmpl]').value;
             this.nextTemplate = null;
             this.addClip(pick);
+        }
+        else if (act == 'insertclip') {
+            let pick = this.root.querySelector('[data-nexttmpl]').value;
+            this.nextTemplate = null;
+            this.insertClip(pick);
         }
         else if (act == 'addpics') this.root.querySelector('.vsp-paste').classList.toggle('show');
         else if (act == 'picbox') this.fromPicBox();

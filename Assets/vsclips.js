@@ -334,6 +334,192 @@ Object.assign(VSPanelUI.prototype, {
         return (this.proj.line || []).some(e => e.clip == clipId);
     },
 
+    // ---------- moving and inserting clips (owner 2026-12-25: "with cut (and crossfade) it should be possible to make building blocks to be
+    // assembled in changeable order", "bausteine"; "so we're not cool kids with drag&drop?"). A clip is known by its id: its fields, versions,
+    // seed and ticks go with it. What hangs on its place in the list is carried here: how it begins, its sections in Swarm's prompt, and
+    // "start with the picture itself" of the first clip. ----------
+
+    /** A clip is running or waiting: nothing is moved or inserted then. */
+    busyMaking() {
+        return !!(this.proj.run || this.proj.line?.length || this.starting);
+    },
+
+    /** The clips that hang together by 'continue' around clip i: [first, last]. They move as one block. */
+    chainOf(i, doc) {
+        let s = i, e = i;
+        while (s > 0 && this.isContinued(s, doc)) {
+            s--;
+        }
+        while (e < doc.clips.length - 1 && this.isContinued(e + 1, doc)) {
+            e++;
+        }
+        return [s, e];
+    },
+
+    /** Puts the clips first..last in front of the clip that is at 'gap' now (gap = the number of clips: at the end). Each clip keeps how it
+     * begins - cut, or crossfade with its overlap; what lands first begins with nothing, and a clip that was first begins with a cut. No prompt
+     * text is rewritten. False = not moved, and why is said. */
+    moveClips(first, last, gap) {
+        let doc = this.readDoc(), clips = doc.clips, n = clips.length;
+        if (this.busyMaking()) {
+            this.fail('MoviePanel: not moved: a clip is being made or waiting. Clips can be moved when nothing is running.');
+            return false;
+        }
+        if (gap >= first && gap <= last + 1) {
+            return false; // where it is
+        }
+        if (gap > 0 && gap < n && this.isContinued(gap, doc)) {
+            this.fail(`MoviePanel: not moved: Clip ${gap - 1} and Clip ${gap} are joined by continue, nothing can go between them. Set that join to cut or crossfade first.`);
+            return false;
+        }
+        let selected = clips[this.sel]?.id;
+        let begins = clips.map((c, i) => i ? { mode: clips[i - 1].boundaryOut || 'cut', overlap: clips[i - 1].boundaryOutOverlap, carry: clips[i - 1].boundaryOutCarryAudio } : null);
+        let starts = clips.map((c, i) => this.startsWithPicture(i, doc));
+        let order = clips.map((c, i) => i), block = order.splice(first, last - first + 1);
+        order.splice(gap > last ? gap - block.length : gap, 0, ...block);
+        doc.clips = order.map(old => clips[old]);
+        doc.clips.forEach((clip, i) => {
+            let next = order[i + 1], b = next === undefined ? null : begins[next];
+            clip.boundaryOut = b ? b.mode : 'cut';
+            if (b && b.overlap !== undefined) {
+                clip.boundaryOutOverlap = b.overlap;
+            }
+            if (b) {
+                clip.boundaryOutCarryAudio = !!b.carry;
+            }
+        });
+        // the sections in Swarm's prompt, the timed windows too, get their clips' new numbers and stand in the new order
+        let parts = this.splitPrompt(this.promptInput().value), now = order.map((old, i) => [old, i]).reduce((m, [old, i]) => (m[old] = i, m), {});
+        let at = parts.segs.map((s, k) => s.kind == 'videoclip' ? k : -1).filter(k => k >= 0);
+        let moved = at.map(k => parts.segs[k]).map((s, k) => ({ s, k, idx: now[s.idx] ?? s.idx })).sort((a, b) => a.idx - b.idx || a.k - b.k);
+        moved.forEach((m, k) => {
+            m.s.idx = m.idx;
+            parts.segs[at[k]] = m.s;
+        });
+        // "start with the picture itself": kept per project for the first clip, per clip for the others
+        order.forEach((old, i) => {
+            let id = clips[old].id;
+            if (i == 0) {
+                this.proj.startPicture = starts[old];
+            }
+            else if (old == 0 || this.proj.starts?.[id]) {
+                (this.proj.starts ??= {})[id] = { on: starts[old], crop: this.proj.starts?.[id]?.crop || null };
+            }
+        });
+        this.writeDoc(doc);
+        this.writePrompt(this.joinPrompt(parts));
+        this.sel = Math.max(0, doc.clips.findIndex(c => c.id == selected));
+        this.closeBig();
+        this.markDirty();
+        return true;
+    },
+
+    /** '+ Insert after Clip N': a new clip behind the chosen one, with that clip's length, settings and LoRAs and no picture. It begins with a
+     * cut; the clip after it keeps how it began. */
+    async insertClip(template) {
+        try {
+            let after = this.sel, doc = this.readDoc();
+            if (!doc.clips[after]) {
+                this.fail('MoviePanel: there is no clip to insert after.');
+                return;
+            }
+            if (this.busyMaking()) {
+                this.fail('MoviePanel: not inserted: a clip is being made or waiting. A clip can be inserted when nothing is running.');
+                return;
+            }
+            if (after < doc.clips.length - 1 && this.isContinued(after + 1, doc)) {
+                this.fail(`MoviePanel: not inserted: Clip ${after} and Clip ${after + 1} are joined by continue, nothing can go between them. Set that join to cut or crossfade first.`);
+                return;
+            }
+            await this.loadTemplates();
+            let base = doc.clips[after], last = doc.clips.length - 1;
+            let index = await this.addVsClip(); // at the end, as every new clip
+            this.minimaxModel(index);
+            this.editDoc(d => {
+                let clip = d.clips[index];
+                clip.duration = base.duration;
+                clip.h3TextEncoder = base.h3TextEncoder || clip.h3TextEncoder;
+                clip.stages.forEach((stage, si) => base.stages[si] && Object.assign(stage, JSON.parse(JSON.stringify(base.stages[si])), { id: stage.id }));
+                d.clips[last].boundaryOut = 'cut'; // how the new clip begins; nothing came after the last clip until now
+            });
+            let clip = this.readDoc().clips[index];
+            this.proj.fields[clip.id] = this.newFields(template, this.proj.fields[base.id]);
+            this.writeClip(index);
+            if (index != after + 1) {
+                this.moveClips(index, index, after + 1);
+            }
+            this.sel = after + 1;
+            this.markDirty();
+            this.render();
+        }
+        catch (e) {
+            this.fail(e.message);
+        }
+    },
+
+    /** Dragging a clip's card in the list on the left; a chain joined by continue goes as one. The place it would go to is marked on the join
+     * row there: green, or red where nothing can go in between. While a clip is running or waiting the cards do not pick up. */
+    cardDown(e, card) {
+        if (e.button != 0 || e.target.closest('.vsp-x, .vsp-en, button, select, input')) {
+            return;
+        }
+        let doc = this.readDoc(), i = parseInt(card.dataset.clip), startX = e.clientX, startY = e.clientY, drag = null;
+        let cards = () => [...this.root.querySelectorAll('.vsp-clip[data-clip]')];
+        let clear = () => this.root.querySelectorAll('.vsp-drop, .vsp-nodrop, .vsp-moving').forEach(el => el.classList.remove('vsp-drop', 'vsp-nodrop', 'vsp-moving', 'after'));
+        let stop = () => {
+            document.removeEventListener('mousemove', move);
+            document.removeEventListener('mouseup', up);
+        };
+        let move = ev => {
+            if (!drag) {
+                if (Math.abs(ev.clientX - startX) < 6 && Math.abs(ev.clientY - startY) < 6) {
+                    return;
+                }
+                if (this.busyMaking() || doc.clips.length < 2) {
+                    stop();
+                    return;
+                }
+                let [first, last] = this.chainOf(i, doc);
+                drag = { first, last, gap: null };
+                this.root.classList.add('vsp-dragging');
+                window.getSelection()?.removeAllRanges();
+            }
+            let list = cards(), gap = list.findIndex(c => {
+                let r = c.getBoundingClientRect();
+                return ev.clientY < r.top + r.height / 2;
+            });
+            gap = gap < 0 ? list.length : gap;
+            clear();
+            list.slice(drag.first, drag.last + 1).forEach(c => c.classList.add('vsp-moving'));
+            drag.gap = gap;
+            if (gap >= drag.first && gap <= drag.last + 1) {
+                return; // where it is: nothing to mark
+            }
+            let ok = !(gap > 0 && gap < list.length && this.isContinued(gap, doc));
+            // the join row above the clip it would go in front of; at the very top and bottom the card's own edge
+            let row = gap > 0 && gap < list.length ? this.root.querySelector(`.vsp-join [data-join="${gap - 1}"]`)?.closest('.vsp-join') : null;
+            let mark = row || list[Math.min(gap, list.length - 1)];
+            mark.classList.add(ok ? 'vsp-drop' : 'vsp-nodrop');
+            mark.classList.toggle('after', !row && gap == list.length);
+        };
+        let up = () => {
+            stop();
+            if (!drag) {
+                return; // a click: it chooses the clip
+            }
+            clear();
+            this.root.classList.remove('vsp-dragging');
+            this.dragged = true; // the click that follows the mouse button is not a choice of a clip
+            setTimeout(() => this.dragged = false, 0);
+            if (drag.gap !== null) {
+                this.moveClips(drag.first, drag.last, drag.gap);
+            }
+            this.render(true);
+        };
+        document.addEventListener('mousemove', move);
+        document.addEventListener('mouseup', up);
+    },
+
     /** Why the picked version of clip i no longer fits what comes before it, or null. A 'continue' is made from one certain version of the clip before. */
     outdated(i, doc) {
         let v = this.picked(doc.clips[i].id);
@@ -377,7 +563,7 @@ Object.assign(VSPanelUI.prototype, {
     /** The lower part of a clip's card in the left column. */
     cardVersion(clip, i, doc) {
         let v = this.picked(clip.id), video = VSWorkflow.isVideo(clip), done = (this.versionsOf(clip.id) || []).filter(x => x.done);
-        return `<div class="vsp-cardv">${v?.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="">` : ''}<div>${v ? `<div>${this.shortName(v.version)} · ${done.length} kept</div>` : ''}<div>${this.clipState(i, doc)}</div></div>${video || clip.skipped ? '' : this.enabledHtml(clip)}`
+        return `<div class="vsp-cardv">${v?.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="" draggable="false">` : ''}<div>${v ? `<div>${this.shortName(v.version)} · ${done.length} kept</div>` : ''}<div>${this.clipState(i, doc)}</div></div>${video || clip.skipped ? '' : this.enabledHtml(clip)}`
             + `<button class="vsp-btn small" data-redo="${i}" title="${video ? 'Takes its source video as this clip' : v ? 'Makes one more version from what this clip\'s fields show' : 'Makes this clip'}">${video ? 'Use' : v ? 'Redo' : 'Make'}</button></div>`;
     },
 

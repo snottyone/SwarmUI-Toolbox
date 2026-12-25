@@ -39,7 +39,16 @@ body:has(#vsp.show) #center_toast { z-index: 1060; }
 #vsp .vsp-join { text-align: center; font-size: 12px; color: #c9b8ff; margin: 3px 0; }
 #vsp .vsp-join select { width: auto; font-size: 12px; padding: 1px 4px; color: #c9b8ff; }
 #vsp .vsp-join input[type=number] { width: 56px; font-size: 12px; padding: 1px 4px; color: #c9b8ff; }
-#vsp .vsp-addrow { display: flex; gap: 6px; margin-top: 8px; }
+/* clips joined by continue: one block, one frame, always shown */
+#vsp .vsp-chain { border: 2px solid #9aa0a6; border-radius: 9px; padding: 4px; margin: 0 -6px; }
+/* dragging a clip's card: what is moved, where it would go (green), where nothing can go in between (red) */
+#vsp.vsp-dragging, #vsp.vsp-dragging * { user-select: none; cursor: grabbing !important; }
+#vsp .vsp-clip.vsp-moving { opacity: .45; }
+#vsp .vsp-join.vsp-drop { background: #2f9e44; border-radius: 4px; }
+#vsp .vsp-join.vsp-nodrop { background: #c92a2a; border-radius: 4px; }
+#vsp .vsp-clip.vsp-drop { box-shadow: 0 -4px 0 0 #2f9e44; }
+#vsp .vsp-clip.vsp-drop.after { box-shadow: 0 4px 0 0 #2f9e44; }
+#vsp .vsp-addrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 #vsp .vsp-addrow select { flex: 1; }
 #vsp .vsp-fold { border: 1px solid var(--light-border, #3f3f46); border-radius: 6px; margin-bottom: 8px; background: var(--background-panel, #202020); }
 #vsp .vsp-fold > .fh { display: flex; align-items: center; gap: 8px; padding: 6px 10px; user-select: none; }
