@@ -2354,6 +2354,7 @@ class VSPanelUI {
         this.render();
         this.showVersions();
         this.loadTemplates().then(() => this.render(), e => this.fail(`MoviePanel: ${e.message}`));
+        this.loadModels().then(() => this.render(), e => this.fail(`MoviePanel: the model list could not be read, a MiniMax H3 model can be missing in it: ${e.message}`));
         if (!this.loras) {
             this.loadLoras().then(() => this.render(), e => this.fail(`MoviePanel: the LoRA list could not be read: ${e.message}`));
         }
@@ -2406,10 +2407,20 @@ class VSPanelUI {
         return [...(document.getElementById(id)?.options || [])].map(o => ({ v: o.value, l: o.label || o.value }));
     }
 
+    /** Swarm's "Video Model" list, and with it every MiniMax H3 model Swarm knows. Swarm leaves an H3 file with "ref2va" in its name out of
+     * that list (T2IParamTypes.cs, isVideoModel), so a model was missing here (owner 2026-12-25: "the downloaded new ... are not there, why?"). */
     videoModels() {
         let full = (typeof coreModelMap != 'undefined' && coreModelMap['Stable-Diffusion']) || [];
         let values = (getParamById('videomodel')?.values || []);
-        return values.map(v => full.find(f => f.startsWith(v + '.')) || v);
+        let list = values.map(v => full.find(f => f.startsWith(v + '.')) || v);
+        let more = (this.h3Models || []).filter(name => !list.includes(name));
+        return more.length ? [...list, ...more].sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1) : list;
+    }
+
+    /** Read at every opening of the panel: a model downloaded meanwhile is there without loading the page again. */
+    async loadModels() {
+        let d = await this.request('ListModels', { path: '', depth: 20, subtype: 'Stable-Diffusion', sortBy: 'Name', allowRemote: true, sortReverse: false, dataImages: false });
+        this.h3Models = (d.files || []).filter(f => f.compat_class == 'minimax-h3').map(f => f.name);
     }
 
     // ---------- output size: VideoStages' own rules (dimensionPresets.ts, dimensionSnap.ts, rootDefaults.ts, settingsPanel.ts) ----------
