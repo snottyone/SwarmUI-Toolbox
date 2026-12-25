@@ -3246,6 +3246,8 @@ class VSPanelUI {
         if (i > 0) {
             let any = this.missingPictures(doc.clips, i).length > 0;
             inner += ` <button class="vsp-btn small" data-copypics="1" style="margin-top:6px"${any ? '' : ' disabled'} title="${any ? `Adds the pictures of Clip ${i - 1}` : `Clip ${i - 1} has no picture that is missing here`}">Copy from Clip ${i - 1}</button>`;
+            let last = this.picked(doc.clips[i - 1].id);
+            inner += ` <button class="vsp-btn small" data-lastframe="1" style="margin-top:6px"${last ? '' : ' disabled'} title="${last ? `Adds the last frame of Clip ${i - 1}'s ${this.shortName(last.version)} ✓ as one more picture: what the clip before ended on` : `Clip ${i - 1} has no finished version with the ✓`}">Last frame of Clip ${i - 1}</button>`;
         }
         return this.fold('refs', `References · ${refs.length}`, refs.map(r => r.uploadedMedia?.fileName || r.source).join(', '), inner);
     }
@@ -3787,6 +3789,10 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         }
         else if (t.closest('[data-copypics]')) {
             this.copyPictures();
+        }
+        else if ((x = t.closest('[data-lastframe]'))) {
+            x.disabled = true;
+            this.lastFrameReference();
         }
         else if (t.closest('[data-pickpic]')) {
             this.pickPicture();

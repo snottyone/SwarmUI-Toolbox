@@ -1376,6 +1376,79 @@ Object.assign(VSPanelUI.prototype, {
         return URL.createObjectURL(await (await fetch(await this.request('VSPanelMedia', { path }).then(d => d.data))).blob());
     },
 
+    /** The last frame of a finished version, as a PNG data URL: read out of its clip.mp4 in the page. */
+    async lastFrame(v) {
+        let url = await this.blobUrl(`${v.folder}\\clip.mp4`);
+        try {
+            let video = document.createElement('video');
+            let wait = name => new Promise((ok, no) => {
+                video.addEventListener(name, ok, { once: true });
+                video.addEventListener('error', () => no(new Error('the browser could not read its video')), { once: true });
+            });
+            video.muted = true;
+            video.preload = 'auto';
+            let loaded = wait('loadeddata');
+            video.src = url;
+            await loaded;
+            // a source video of which only a part is the clip ends where that part ends (as playVersion stops there)
+            let part = v.info.video && v.info.made.length < v.info.frames;
+            let end = part ? (v.info.made.first + v.info.made.length) / VSWorkflow.FPS : video.duration;
+            let seeked = wait('seeked');
+            video.currentTime = Math.max(0, end - 0.5 / VSWorkflow.FPS); // the middle of the last frame
+            await seeked;
+            if (!video.videoWidth) {
+                throw new Error('its video has no picture');
+            }
+            let canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            canvas.getContext('2d').drawImage(video, 0, 0);
+            return canvas.toDataURL('image/png');
+        }
+        finally {
+            URL.revokeObjectURL(url);
+        }
+    },
+
+    /** "Last frame of Clip N" in References (owner 2026-12-25: after a cut "her hand goes back to the start pic position, i can't get it to
+     * carry on in the posiition accomplished in the frist 4 clips" - the start picture was the only picture the clip had). The last frame of
+     * the ✓ version of the clip before is kept as a file beside that version, joins the project pictures and is ADDED to this clip's
+     * references; the pictures the clip has stay. */
+    async lastFrameReference() {
+        let proj = this.proj, doc = this.readDoc(), i = this.sel, clipId = doc.clips[i]?.id, before = doc.clips[i - 1];
+        let v = before && this.picked(before.id);
+        if (!v) {
+            this.fail(`MoviePanel: Clip ${i - 1} has no finished version with the ✓.`);
+            return;
+        }
+        try {
+            let data = await this.lastFrame(v);
+            let { path } = await this.request('VSPanelClipFrame', { film: proj.film, clip: this.takesOf(before.id).key, version: v.version, data });
+            if (proj !== this.proj) {
+                return;
+            }
+            delete this.images[path]; // written again: not the copy read earlier
+            let ref = await this.referenceFor(path);
+            if (proj !== this.proj) {
+                return;
+            }
+            if (!this.proj.pictures.includes(path)) {
+                this.proj.pictures.push(path);
+                this.markDirty();
+            }
+            this.editDoc(d => {
+                let clip = d.clips.find(c => c.id == clipId);
+                if (clip && !(clip.references || []).some(r => r.kind == 'image' && r.uploadedMedia?.fileName == ref.uploadedMedia.fileName)) {
+                    clip.references = (clip.references || []).concat([ref]);
+                }
+            });
+            this.render(true);
+        }
+        catch (e) {
+            this.fail(`MoviePanel: the last frame of Clip ${i - 1}'s ${this.shortName(v.version)} was not added: ${e.message}`);
+        }
+    },
+
     /** Plays a version large over the right column: its own file, nothing else (owner 2026-12-25 about the join that was played from two videos:
      * "the whole preview is worthless if it distorts things"). A join is only to be judged in the film: Play film. */
     async playVersion(i, v) {

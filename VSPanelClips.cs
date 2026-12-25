@@ -35,6 +35,47 @@ public static class VSPanelClips
         API.RegisterAPICall(VSPanelClipNew, true, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelClipList, false, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelClipDelete, true, Toolbox.PermUse);
+        API.RegisterAPICall(VSPanelClipFrame, true, Toolbox.PermUse);
+    }
+
+    /// <summary>The file name of a version's last frame. It carries clip and version: a clip names its pictures by file name alone.</summary>
+    public static string FrameName(string clip, string version) => $"{clip} {version} last frame.png";
+
+    /// <summary>API route: keeps a version's last frame as a picture beside its clip (owner 2026-12-25: a cut clip went back to the start
+    /// picture's pose, "i can't get it to carry on in the posiition accomplished in the frist 4 clips"). The panel reads the frame out of
+    /// clip.mp4 and sends it; here it becomes a file, because a clip's reference is a picture file on this PC.</summary>
+    [API.APIDescription("Writes the last frame of a kept clip version as a PNG beside it.", "\"path\": \"...\"")]
+    public static async Task<JObject> VSPanelClipFrame(Session session,
+        [API.APIParameter("The film's own name.")] string film,
+        [API.APIParameter("The clip's own name.")] string clip,
+        [API.APIParameter("The version, eg v002.")] string version,
+        [API.APIParameter("The frame as a PNG data URL.")] string data)
+    {
+        const string head = "data:image/png;base64,";
+        if (!Name.IsMatch(film ?? "") || !Name.IsMatch(clip ?? "") || !Version.IsMatch(version ?? ""))
+        {
+            return VSPanel.Error("not a kept clip.");
+        }
+        if (data is null || !data.StartsWith(head))
+        {
+            return VSPanel.Error("the frame did not arrive as a PNG picture.");
+        }
+        string folder = Path.Combine(Root, film, clip, version);
+        if (!File.Exists(Path.Combine(folder, "clip.mp4")))
+        {
+            return VSPanel.Error($"{folder} has no finished clip.");
+        }
+        string path = Path.Combine(folder, FrameName(clip, version));
+        try
+        {
+            await File.WriteAllBytesAsync(path + ".tmp", Convert.FromBase64String(data[head.Length..]));
+            File.Move(path + ".tmp", path, true);
+            return new JObject() { ["path"] = path };
+        }
+        catch (Exception ex)
+        {
+            return VSPanel.Error($"could not write {path}: {ex.Message}");
+        }
     }
 
     /// <summary>API route: a folder for a new version of a clip.</summary>
@@ -153,6 +194,8 @@ public static class VSPanelClips
             {
                 File.Delete(Path.Combine(folder, name));
             }
+            File.Delete(Path.Combine(folder, FrameName(clip, version)));
+            File.Delete(Path.Combine(folder, FrameName(clip, version) + ".tmp"));
             Directory.Delete(folder); // refuses when anything else is in it
             return new JObject() { ["deleted"] = true };
         }
