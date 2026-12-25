@@ -1,13 +1,14 @@
 /**
- * MoviePanel: a full-page panel over Swarm that edits VideoStages (owner 2026-12-22: "a replacement for the terrible UI VS has").
+ * MoviePanel: a full-page panel over Swarm for films of several clips (owner 2026-12-22: "a replacement for the terrible UI VS has").
  * Layout = mockup A (owner: "definitely three columns"): clips + project pictures | the clip's H3 prompt fields + join | the clip's settings.
- * Opens with F8 or the 'MoviePanel' button beside VideoStages' tab, Esc closes. Columns resize by their edges; fold state, column widths and
+ * Opens with F8 or the 'MoviePanel' button in Swarm's bottom bar, Esc closes. Columns resize by their edges; fold state, column widths and
  * every text box's height (per clip) are remembered in this browser.
  *
- * Data: VideoStages keeps everything in Swarm's hidden field #input_videostages (JSON) and the clip prompts in the main prompt as
- * <videoclip[n]> sections. The panel reads and writes those two fields, so VideoStages' own tab and Generate see every change.
- * A new clip is made by VideoStages' own '+ Add clip' (its defaults); everything else is written into the JSON.
- * The H3 prompt fields of each clip (template + values) live in the panel's project, keyed by VideoStages' clip id.
+ * Data: the panel keeps the clips (JSON) and the clip texts (<videoclip[n]> sections) in two hidden fields of its own, which are not
+ * Swarm settings; the browser keeps a copy of both (vsp_copy), and the project file holds them. VideoStages is not used, loaded or not
+ * (owner 2026-12-25: "what prompt trick do i have to use to make you follow the instruction to GET RID OF VS"). The clip data still
+ * has the form VideoStages gave it, and the project file still calls it "videostages": old files and kept versions stay readable.
+ * The H3 prompt fields of each clip (template + values) live in the panel's project, keyed by the clip's id.
  */
 class VSPanelUI {
 
@@ -17,20 +18,15 @@ class VSPanelUI {
         // next_clip with the lines a "continue" clip needs; used by itself for a next_clip after a "continue" join
         this.CONTINUED = 'continue_clip';
         this.CARRIED = ['subjects'];
-        // VideoStages' aspect ratios (dimensionPresets.ts): id, label, size at side length 512
+        // the aspect ratios: id, label, size at side length 512
         this.ASPECTS = [['1:1', '1:1 (Square)', 512, 512], ['4:3', '4:3 (Old PC)', 576, 448], ['3:2', '3:2 (Semi-wide)', 608, 416], ['8:5', '8:5', 608, 384],
             ['16:9', '16:9 (Standard Widescreen)', 672, 384], ['21:9', '21:9 (Ultra-Widescreen)', 768, 320], ['3:4', '3:4', 448, 576], ['2:3', '2:3 (Semi-tall)', 416, 608],
             ['5:8', '5:8', 384, 608], ['9:16', '9:16 (Tall)', 384, 672], ['9:21', '9:21 (Ultra-Tall)', 320, 768]].map(([id, label, w, h]) => ({ id, label, w, h }));
-        this.outMode = null; // the Aspect Ratio picked in this session, as VideoStages keeps it (else worked out from the size)
+        this.outMode = null; // the Aspect Ratio picked in this session, (else worked out from the size)
         this.DEFAULT_MODEL = 'MiniMax/minimax_h3_fl2va_pruned_int8_convrot.safetensors'; // the maker's own FL2VA file: a first clip starts with its picture, and that is FL2VA's task (owner 2026-12-25: "the one i SHOULD use")
         this.MARKER = /\{(@?)([A-Za-z_][A-Za-z0-9_]*)(?:=([^}]*))?\}/g;
         this.EMPTY = '\x00';
         this.FREED = '; the framing is not kept.'; // the end of next_clip's Kept line, see framingLine
-        this.HELD = 'vst-browser-media:';
-        this.goodMedia = new Set(); // handle + file name of pictures VideoStages has in this page
-        this.fillTries = {};
-        this.learning = null;
-        this.filling = null;
         this.UNSAVED = 'Unsaved project'; // as VSPanel.Unsaved: the name a never-saved project's kept states go by
         // what "Same for all clips" keeps alike; own = has an on/off switch of its own (key + 'Enabled')
         this.SHARED = [
@@ -130,46 +126,65 @@ class VSPanelUI {
         }
     }
 
-    // ---------- VideoStages' two fields ----------
+    // ---------- the panel's two fields ----------
 
-    /** VideoStages is on this page. Without it the panel keeps the clips itself (owner 2026-12-24: "i want to disable and uninstall VS for good",
-     * "make sure we're standalone"). */
-    hasVs() {
-        return !!document.getElementById('input_videostages');
-    }
-
-    dataInput() {
-        return document.getElementById('input_videostages') || this.ownField();
-    }
-
-    /** The panel's own field for the clips on a page without VideoStages. It is not one of Swarm's settings: only the panel reads it. It starts
-     * with the panel's own copy of the project, which the browser keeps at every change (vsp_copy). */
-    ownField() {
-        if (this.ownEl) {
-            return this.ownEl;
+    /** The panel's own fields for the clips and for the clip texts. They are not Swarm settings: only the panel reads and writes them, so
+     * nothing else on the page can put an older project back or write the texts anew. They start with the panel's copy of the project, which
+     * the browser keeps at every change (vsp_copy). */
+    ownFields() {
+        if (this.ownEls) {
+            return this.ownEls;
         }
-        if (!this.promptInput()) {
-            return null; // Swarm has not built its fields yet
-        }
-        let el = document.createElement('textarea');
-        el.id = 'vsp_own_data';
-        el.style.display = 'none';
+        let make = id => {
+            let el = document.createElement('textarea');
+            el.id = id;
+            el.style.display = 'none';
+            return el;
+        };
+        let els = { data: make('vsp_own_data'), prompt: make('vsp_own_prompt') };
+        let rawCopy = null;
         try {
-            let copy = this.loadJson('vsp_copy', null);
+            rawCopy = localStorage.getItem('vsp_copy');
+            let copy = rawCopy ? JSON.parse(rawCopy) : null;
             if (copy?.videostages) {
                 this.ownFiles(copy.videostages);
-                el.value = JSON.stringify(copy.videostages);
+                els.data.value = JSON.stringify(copy.videostages);
+                els.prompt.value = this.ownTexts(copy.prompt);
             }
         }
         catch (e) {
+            // the next change would write over the copy: what is there is put aside first
+            try {
+                localStorage.setItem('vsp_copy_unreadable', rawCopy ?? '');
+            }
+            catch (e2) {
+                // the message below says it
+            }
             this.fail(`MoviePanel: its copy of the last project could not be read (${e.message}). Open the project from its file.`);
         }
-        document.body.append(el);
-        this.ownEl = el;
-        return el;
+        document.body.append(els.data, els.prompt);
+        this.ownEls = els;
+        this.kept = { data: els.data.value, prompt: els.prompt.value };
+        this.keepReady = true;
+        return els;
     }
 
-    /** Without VideoStages a clip only names its files: a project picture by its file name, a video or sound file by its path in the project. */
+    dataInput() {
+        return this.ownFields().data;
+    }
+
+    /** The clip texts, as <videoclip[n]> sections. Until 2026-12-25 they stood in Swarm's own prompt box. */
+    promptInput() {
+        return this.ownFields().prompt;
+    }
+
+    /** Only the clip sections of a text: what stood before the first section was Swarm's own prompt, and that is Swarm's. */
+    ownTexts(text) {
+        let parts = this.splitPrompt(text || '');
+        return parts.segs.length ? this.joinPrompt({ lead: '', segs: parts.segs }) : '';
+    }
+
+    /** A clip only names its files: a project picture by its file name, a video or sound file by its path in the project. */
     ownFiles(vs) {
         for (let clip of vs.clips || []) {
             (clip.references || []).forEach(r => delete r.vspPicture);
@@ -180,20 +195,11 @@ class VSPanelUI {
         }
     }
 
-    /** A picture for a clip. VideoStages wants the picture itself; without it the clip only names the project picture. Either way the file is read once,
-     * so a picture that cannot be read is said now. */
+    /** A picture for a clip: the clip only names the project picture. The file is read once all the same, so a picture that cannot be read
+     * is said now. */
     async dataFor(path) {
-        let data = await this.image(path);
-        return this.hasVs() ? data : '';
-    }
-
-    /** A video or sound file for a clip, as dataFor. */
-    async mediaFor(path) {
-        return this.hasVs() ? await this.media(path) : '';
-    }
-
-    promptInput() {
-        return document.getElementById('input_prompt');
+        await this.image(path);
+        return '';
     }
 
     readDoc() {
@@ -203,11 +209,12 @@ class VSPanelUI {
         }
         let doc = JSON.parse(el.value);
         doc.clips = doc.clips || [];
+        doc.clips.forEach(c => delete c.boundaryOutCarryAudio); // "Carry audio" is gone (owner 2026-12-25: "we just do it our way and drop that")
         return doc;
     }
 
-    /** VideoStages keeps two labels beside a model's name (architectureHint, modelProfileId). It makes a first clip for LTX, and
-     * changing only the name left "ltx2" / "ltx-2.3" there: a parser warning in every video. Values: MiniMaxArchitectureModule.cs. */
+    /** Two labels beside a model's name (architectureHint, modelProfileId), from VideoStages' form of the clip data: a clip that came
+     * with LTX labels keeps a MiniMax model's labels right. */
     minimaxLabels(doc) {
         for (let clip of doc.clips || []) {
             let stages = clip.stages || [];
@@ -234,11 +241,6 @@ class VSPanelUI {
         finally {
             this.own--;
         }
-        let names = new Set(doc.clips.flatMap(c => [...(c.references || []).map(r => r.uploadedMedia), ...(c.keyframes || []).map(k => k.uploadedImage)])
-            .filter(m => `${m?.data ?? ''}`.startsWith('data:')).map(m => m.fileName));
-        if (names.size) {
-            this.learning = this.learnHandles(el, names);
-        }
     }
 
     /** Reads the doc, lets fn change it, writes it back. Any failure reaches the owner. */
@@ -248,7 +250,7 @@ class VSPanelUI {
             doc = this.readDoc();
         }
         catch (e) {
-            this.fail(`MoviePanel: VideoStages' data could not be read (${e.message}) - nothing changed.`);
+            this.fail(`MoviePanel: the clips could not be read (${e.message}) - nothing changed.`);
             return;
         }
         fn(doc);
@@ -256,155 +258,14 @@ class VSPanelUI {
         this.markDirty();
     }
 
-    // ---------- the panel's own copy of clips and prompts ----------
-    // Swarm keeps its fields in browser cookies. A cookie holds about 4 KB; a bigger value is dropped without a word and the OLD one stays.
-    // Whenever Swarm builds its fields anew (Comfy tab, parameter edits), that old project came back, into VideoStages' own copy too
-    // (owner 2026-12-23: "the panel has again loaded the same 2 stage version of what i just ran in its three stage variant").
+    // ---------- the browser's copy of clips and texts ----------
 
-    /** What tells one version of a project from another. Pictures are not in it: VideoStages itself drops them on a page reload. */
-    versionOf(vs, prompt) {
-        let segs = this.splitPrompt(prompt || '').segs.map(s => [s.kind, s.idx, s.win, s.body.trim()]);
-        return JSON.stringify([segs, (vs.clips || []).map(c => [c.id, `${c.duration}`, !!c.skipped, c.boundaryOut || 'cut',
-            (c.stages || []).map(s => [`${s.model}`, `${s.steps}`, `${s.cfgScale}`, `${s.sampler}`, `${s.scheduler}`, (s.loras || []).map(l => `${l.name}`)])])]);
-    }
-
-    /** Puts every single setting of 'good' (size, clip and stage settings, LoRA and keyframe strengths) into 'doc', the same version of the
-     * project by versionOf. Returns the names of those that were different. Owner 2026-12-24: "it threw out the set sol on reload". */
-    putSettings(doc, good) {
-        let changed = [];
-        let single = v => v === null || typeof v != 'object';
-        let same = (a, b) => (a || b ? `${a}` == `${b}` : true); // not there, false, 0 and '' are the same
-        let copy = (to, from, skip = []) => {
-            for (let key of new Set([...Object.keys(to), ...Object.keys(from)])) {
-                if (skip.includes(key) || !single(to[key]) || !single(from[key]) || same(to[key], from[key])) {
-                    continue;
-                }
-                changed.push(key);
-                if (from[key] === undefined) {
-                    delete to[key];
-                }
-                else {
-                    to[key] = from[key];
-                }
-            }
-        };
-        copy(doc, good, ['schemaVersion']);
-        doc.clips.forEach((clip, i) => {
-            let from = good.clips[i];
-            copy(clip, from, ['id']);
-            (clip.stages || []).forEach((stage, si) => {
-                let old = from.stages[si];
-                copy(stage, old, ['id']);
-                (stage.loras || []).forEach((lora, li) => copy(lora, old.loras[li]));
-                let strengths = old.keyframeStrengths || [];
-                if (strengths.length && JSON.stringify(stage.keyframeStrengths || []) != JSON.stringify(strengths)) {
-                    changed.push('keyframeStrengths');
-                    stage.keyframeStrengths = strengths;
-                }
-            });
-        });
-        return changed;
-    }
-
-    /** VideoStages' own copy, which it puts back after a page reload, has no uploaded files in it: the reference is still there, but empty, even
-     * without the file's name (its serializeStateForDurableStorage). Takes the paths of such files from 'good', the same version of the project;
-     * fillFiles then reads them. Returns how many. Owner 2026-12-24, reference empty after a refresh: "yeah, fail". */
-    putFilePaths(doc, good) {
-        let count = 0;
-        doc.clips.forEach((clip, i) => {
-            let from = good.clips[i];
-            for (let [list, media] of [['references', 'uploadedMedia'], ['keyframes', 'uploadedImage']]) {
-                let now = clip[list] || [], old = from[list] || [];
-                now.forEach((x, xi) => {
-                    let o = old.find(y => x.id && y.id == x.id) || (now.length == old.length ? old[xi] : null);
-                    if (!x[media] && x.source == 'Upload' && o?.vspPicture) {
-                        x[media] = { ...o[media] };
-                        x.vspPicture = o.vspPicture;
-                        count++;
-                    }
-                });
-            }
-            for (let key of ['initVideo', 'uploadedAudio']) {
-                if (!clip[key] && from[key]?.vspPath) {
-                    clip[key] = { ...from[key] };
-                    count++;
-                }
-            }
-        });
-        return count;
-    }
-
-    /** The prompt on the page with the clip texts of 'prompt'; the text before the first clip stays as it is. */
-    putClipTexts(prompt) {
-        let parts = this.splitPrompt(this.promptInput().value);
-        parts.segs = this.splitPrompt(prompt || '').segs;
-        this.writePrompt(this.joinPrompt(parts));
-    }
-
-    tellRestored(before, after) {
-        let n = count => `${count} clip${count == 1 ? '' : 's'}`;
-        this.fail(`MoviePanel: Swarm had put an older version of the project back (${n(before)}). Your last version (${n(after)}) is in place again.`);
-        if (this.isOpen()) {
-            this.render(true);
-        }
-    }
-
-    /** Swarm has just built its fields anew. The old fields are off the page, but still hold the last values. */
-    fieldsRebuilt() {
-        if (!this.keepReady) {
-            return; // the page is still loading: keepTick looks at it
-        }
+    /** Once a second: a changed project is written to the browser's copy, which the fields start with after a page load. */
+    keepTick() {
         try {
-            if (this.keptEl && this.keptPromptEl) {
-                this.kept = { data: this.keptEl.value, prompt: this.keptPromptEl.value };
-            }
             let el = this.dataInput(), promptEl = this.promptInput();
-            this.keptEl = el;
-            this.keptPromptEl = promptEl;
-            if (!el || !promptEl || !this.kept) {
+            if (el.value == this.kept?.data && promptEl.value == this.kept?.prompt) {
                 return;
-            }
-            let was = this.readDoc(), wasPrompt = promptEl.value;
-            let good = this.kept.data.trim() ? JSON.parse(this.kept.data) : { schemaVersion: 11, clips: [] };
-            if (el.value != this.kept.data) {
-                this.writeDoc(good);
-            }
-            this.putClipTexts(this.kept.prompt);
-            if (this.versionOf(was, wasPrompt) != this.versionOf(good, this.kept.prompt)) {
-                this.tellRestored((was.clips || []).length, (good.clips || []).length);
-            }
-        }
-        catch (e) {
-            this.fail(`MoviePanel: Swarm built its fields anew and the project could not be checked (${e.message}). Look at the clips before you save.`);
-        }
-    }
-
-    /** Once a second: notes a changed project. After a page load first compares what came back with the copy. */
-    async keepTick() {
-        let el = this.dataInput(), promptEl = this.promptInput();
-        if (!el || !promptEl || this.keepBusy) {
-            return;
-        }
-        this.keepBusy = true;
-        try {
-            if (!this.keepReady) {
-                // VideoStages puts its own copy back during its first 2 seconds and would write over ours
-                this.keepFrom ??= Date.now() + (this.hasVs() ? 3000 : 0);
-                if (Date.now() < this.keepFrom) {
-                    return;
-                }
-                await this.checkLoaded();
-                this.keptEl = this.dataInput();
-                this.keptPromptEl = this.promptInput();
-                this.kept = { data: this.keptEl.value, prompt: this.keptPromptEl.value }; // Swarm may build its fields anew before the next look
-                this.keepReady = true;
-                return;
-            }
-            if (el !== this.keptEl || (el.value == this.kept?.data && promptEl.value == this.kept?.prompt)) {
-                return;
-            }
-            if (el.value.includes('"data:')) {
-                return; // a picture just put in: VideoStages swaps it for a short handle in a moment
             }
             this.kept = { data: el.value, prompt: promptEl.value };
             let problems = this.saveProblems;
@@ -416,52 +277,13 @@ class VSPanelUI {
                 this.keepFailed = e.message;
                 this.fail(`MoviePanel: could not keep its copy of the project: ${e.message}`);
             }
-            this.keepReady = true;
-            this.keptEl ??= this.dataInput();
-            this.keptPromptEl ??= this.promptInput();
-        }
-        finally {
-            this.keepBusy = false;
         }
     }
 
-    async checkLoaded() {
-        let copy = this.loadJson('vsp_copy', null);
-        if (!copy?.videostages) {
-            return;
-        }
-        let was = this.readDoc(), wasPrompt = this.promptInput().value;
-        if (this.versionOf(was, wasPrompt) == this.versionOf(copy.videostages, copy.prompt)) {
-            let settings = this.putSettings(was, copy.videostages).length, files = this.putFilePaths(was, copy.videostages), problems = [];
-            if (files) {
-                await this.fillFiles(was, problems);
-            }
-            if (settings || files) {
-                this.writeDoc(was);
-                if (this.isOpen()) {
-                    this.render();
-                }
-            }
-            if (problems.length) {
-                this.fail('MoviePanel, putting the files back after the reload:\n' + problems.join('\n'));
-            }
-            return;
-        }
-        let problems = [], after = copy.videostages.clips.length;
-        await this.fillFiles(copy.videostages, problems);
-        this.writeDoc(copy.videostages);
-        this.putClipTexts(copy.prompt);
-        this.tellRestored((was.clips || []).length, after);
-        if (problems.length) {
-            this.fail('MoviePanel, putting the last version back:\n' + problems.join('\n'));
-        }
-    }
-
-    // ---------- the main prompt's <videoclip[n]> sections ----------
+    // ---------- the clip texts: <videoclip[n]> sections in the panel's own text field ----------
 
     /** The tags count the clips from 0 and the panel shows them from 1 (owner 2026-12-25: "is there any reason to keep the strange numbering
-     * starting at zero?"). The tags stay as they are while VideoStages is installed: it writes the prompt anew from its own clips
-     * (serializeClipPrompts) and drops a section whose number has no clip - counted from 1, that is the last clip's text. */
+     * starting at zero?"). Nobody sees the tags any more: they are the panel's own, and the project file's. */
     splitPrompt(text) {
         let re = /<(videoclip|voice)\[(\d+)\](?::([^>]*))?>/g;
         let segs = [], m, last = 0, lead = null;
@@ -754,7 +576,7 @@ class VSPanelUI {
         return vals;
     }
 
-    /** A clip's text that the fields did not write - typed in Swarm's prompt box or in the panel's own prompt box, or copied from another clip - is
+    /** A clip's text that the fields did not write - typed in the panel's own prompt box, or copied from another clip - is
      * read back into the fields. A text that does not have the template's lines stays as it is, and the fields with it. */
     syncFields(doc) {
         if (!this.templates || !this.choices) {
@@ -972,11 +794,7 @@ class VSPanelUI {
 
     // ---------- clips ----------
 
-    vsAddButton() {
-        return [...document.querySelectorAll('#videostages-editor button')].find(b => b.textContent.trim() == '+ Add clip');
-    }
-
-    /** Without VideoStages: a new clip as VideoStages made it - the length, the settings and the LoRAs of the clip before, no picture. */
+    /** A new clip at the end: the length, the settings and the LoRAs of the clip before, no picture. Returns its index. */
     addOwnClip() {
         let doc = this.readDoc(), prev = doc.clips[doc.clips.length - 1];
         let id = `${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`; // never the id of a deleted clip: its kept versions are filed under it
@@ -989,7 +807,7 @@ class VSPanelUI {
         stage.keyframeStrengths = [];
         stage.icLoraStrengths = [];
         doc.clips.push({
-            id: `clip_${id}`, architectureHint: 'minimax', modelProfileId: 'minimax-h3', skipped: false, boundaryOut: 'cut', boundaryOutCarryAudio: false,
+            id: `clip_${id}`, architectureHint: 'minimax', modelProfileId: 'minimax-h3', skipped: false, boundaryOut: 'cut',
             boundaryOutReferenceScale: 1, boundaryOutReferenceIncludeSoundtrack: true, boundaryOutOverlap: 39, duration: prev?.duration || 5, useSeedVr: false,
             audioOnly: false, refFraming: 'crop', h3TextEncoder: prev?.h3TextEncoder || 'default', h3ReferenceImageSize: 'match', audioSource: 'Native', icLoras: [],
             saveAudioTrack: false, clipLengthFromAudio: false, clipLengthFromControlNet: false, reuseAudio: false, uploadedAudio: null,
@@ -1000,40 +818,8 @@ class VSPanelUI {
         return doc.clips.length - 1;
     }
 
-    /** Adds a clip through VideoStages' own '+ Add clip' (its defaults, settings from the clip before); resolves to the new clip's index. */
-    addVsClip() {
-        return new Promise((resolve, reject) => {
-            if (!this.hasVs()) {
-                resolve(this.addOwnClip());
-                return;
-            }
-            let button = this.vsAddButton();
-            if (!button) {
-                reject(new Error('MoviePanel: VideoStages\' "+ Add clip" button was not found - is VideoStages loaded on this page?'));
-                return;
-            }
-            let before = this.readDoc().clips.length;
-            button.click();
-            let tries = 0;
-            let check = () => {
-                let now = this.readDoc().clips.length;
-                if (now > before) {
-                    resolve(now - 1);
-                }
-                else if (++tries > 50) {
-                    reject(new Error('MoviePanel: VideoStages did not add the clip within 5 seconds.'));
-                }
-                else {
-                    setTimeout(check, 100);
-                }
-            };
-            setTimeout(check, 100);
-        });
-    }
-
-    /** A new clip gets a MiniMax model: VideoStages' own default is Swarm's Model / Video Model field, else the first model of its
-     * list (LTX/...). Owner 2026-12-22: "why would it choose an ltx model in the first place? it's a minimax builder" - the model of
-     * the clip before it when that is MiniMax, else DEFAULT_MODEL. */
+    /** A new clip gets a MiniMax model (owner 2026-12-22: "why would it choose an ltx model in the first place? it's a minimax
+     * builder"): the model of the clip before it when that is MiniMax, else DEFAULT_MODEL. */
     minimaxModel(index) {
         this.editDoc(doc => {
             let clip = doc.clips[index];
@@ -1042,17 +828,16 @@ class VSPanelUI {
             let model = /^MiniMax\//i.test(before) ? before : this.DEFAULT_MODEL;
             for (let stage of clip.stages || []) {
                 if (!/^MiniMax\//i.test(stage.model || '')) {
-                    stage.model = model; // as the panel's model dropdown: VideoStages works out the rest from the name
-                    // the clip was made for the other model (LTX: 8) - VideoStages' overlap default for MiniMax H3
-                    // (MiniMaxArchitectureModule.cs, Continue) is 39. Owner: "39 is the default, just not in yours"
+                    stage.model = model;
+                    // the clip was made for the other model (LTX: 8) - for MiniMax H3 the overlap is 39.
+                    // Owner: "39 is the default, just not in yours"
                     clip.boundaryOutOverlap = 39;
                 }
                 // owner 2026-12-22: "Yes, Euler / Beta" - as the model: the clip before it, else Euler / Beta
                 stage.sampler = prev?.sampler || 'euler';
                 stage.scheduler = prev?.scheduler || 'beta';
                 if (!prev) {
-                    // the first clip of a project, added through VideoStages' own button, came with VideoStages' 8 steps
-                    // (owner 2026-12-25: "the defaults are wrong / new gives me 8 steps") - 16 and CFG 1, as without VideoStages
+                    // the first clip of a project: 16 steps and CFG 1 (owner 2026-12-25: "the defaults are wrong / new gives me 8 steps")
                     stage.steps = 16;
                     stage.cfgScale = 1;
                 }
@@ -1123,7 +908,7 @@ class VSPanelUI {
             }
             let name = (before.references || []).find(r => r.kind == 'image')?.uploadedMedia?.fileName;
             let path = name && this.proj.pictures.find(p => this.baseName(p) == name);
-            let index = await this.addVsClip();
+            let index = this.addOwnClip();
             this.minimaxModel(index);
             this.editDoc(d => {
                 d.clips[last].boundaryOut = 'continue';
@@ -1147,7 +932,7 @@ class VSPanelUI {
             await this.loadTemplates();
             let doc = this.readDoc();
             let previous = doc.clips.length ? this.proj.fields[doc.clips[doc.clips.length - 1].id] : null;
-            let index = await this.addVsClip();
+            let index = this.addOwnClip();
             this.minimaxModel(index);
             let clip = this.readDoc().clips[index];
             this.proj.fields[clip.id] = this.newFields(template, previous);
@@ -1625,7 +1410,8 @@ class VSPanelUI {
     filmSize(doc) {
         let core = this.coreDims();
         let wanted = doc.width >= 32 && doc.height >= 32 ? { width: doc.width, height: doc.height } : { width: core.width, height: core.height };
-        return { wanted, size: { width: Math.round(wanted.width / 32) * 32, height: Math.round(wanted.height / 32) * 32 } };
+        let snap = this.dimSnap(), fit = v => snap == 'disabled' ? Math.max(32, Math.round(v)) : Math.max(snap, Math.round(v / snap) * snap);
+        return { wanted, size: { width: fit(wanted.width), height: fit(wanted.height) } };
     }
 
     /** The open project (as it is on screen) in the form VSWorkflow needs, or null when it has something the workflow cannot do: that is on
@@ -1678,7 +1464,7 @@ class VSPanelUI {
         return pictures;
     }
 
-    /** "Generate without VS": the film made by the Toolbox's own nodes, VideoStages is not used (owner 2026-12-23: "can we ditch VS? meaning,
+    /** The film made by the Toolbox's own nodes (owner 2026-12-23: "can we ditch VS? meaning,
      * can the panel talk to the flow instead?"). It goes through Swarm's own Generate, only with the finished workflow in place of the page's
      * settings; the video comes back like every other one. */
     async generateOwn() {
@@ -1715,7 +1501,7 @@ class VSPanelUI {
             clips.filter(c => !c.video).forEach(c => this.seedUsed(doc.clips[c.index].id, c.seed));
             this.saveProj();
             this.close();
-            // null = left out: VideoStages checks its data at every start and stops it over a picture it lost ("Reselect browser-local ...")
+            // null = left out: while VideoStages is still installed, it checks its own data at every start and can stop it
             mainGenHandler.doGenerate({ videostages: null }, {}, input => {
                 for (let key of Object.keys(input)) {
                     delete input[key];
@@ -1753,7 +1539,7 @@ class VSPanelUI {
             let notes = [`Clips: ${clips.map((c, k) => `${c.index + 1} = ${this.tenth(frames[k] / VSWorkflow.FPS)} s`).join(', ')} (H3 only does certain lengths, rounded up)`,
                 `Seeds: ${clips.map(c => c.seed).join(', ')} (new ones, except where the clip's padlock is closed)`];
             if (size.width != wanted.width || size.height != wanted.height) {
-                notes.push(`Size: ${size.width} × ${size.height} instead of ${wanted.width} × ${wanted.height} (steps of 32)`);
+                notes.push(`Size: ${size.width} × ${size.height} instead of ${wanted.width} × ${wanted.height} (Dimension Snap, under Output settings)`);
             }
             let doc = this.readDoc(), starts = clips.map(c => c.index).filter(i => i > 0 && !this.isContinued(i, doc) && this.startsWithPicture(i, doc) || this.cropOf(i, doc));
             if (starts.length) {
@@ -1913,287 +1699,9 @@ class VSPanelUI {
         });
     }
 
-    /** Reads the pictures, video and sound files a saved project names by path back into its VideoStages data. */
+    /** Clips from a project file or a kept version: they only name their files (ownFiles). */
     async fillFiles(vs, problems) {
-        if (!this.hasVs()) {
-            this.ownFiles(vs);
-            return;
-        }
-        for (let clip of vs.clips || []) {
-            let keep = [];
-            for (let ref of clip.references || []) {
-                if (ref.vspPicture) {
-                    let path = this.localPath(ref.vspPicture);
-                    delete ref.vspPicture;
-                    try {
-                        ref.uploadedMedia.data = await this.image(path);
-                        keep.push(ref);
-                    }
-                    catch (e) {
-                        problems.push(`reference ${path} left out: ${e.message}`);
-                    }
-                }
-                else {
-                    keep.push(ref);
-                }
-            }
-            clip.references = keep;
-            for (let [ki, k] of (clip.keyframes || []).entries()) {
-                if (k.vspPicture) {
-                    let path = this.localPath(k.vspPicture);
-                    delete k.vspPicture;
-                    try {
-                        k.uploadedImage.data = await this.image(path);
-                    }
-                    catch (e) {
-                        k.uploadedImage = null;
-                        problems.push(`keyframe ${ki} picture ${path} left out: ${e.message}`);
-                    }
-                }
-            }
-            for (let [key, what] of [['initVideo', 'source video'], ['uploadedAudio', 'audio file']]) {
-                let m = clip[key];
-                if (m?.vspPath) {
-                    let path = this.localPath(m.vspPath);
-                    delete m.vspPath;
-                    try {
-                        m.data = await this.media(path);
-                    }
-                    catch (e) {
-                        clip[key] = null;
-                        problems.push(`${what} ${path} left out: ${e.message}`);
-                    }
-                }
-            }
-        }
-    }
-
-    /** All media in VideoStages' data that it holds only in the open page: [{data: 'vst-browser-media:...', fileName}]. */
-    heldMedia(value, found = []) {
-        if (value && typeof value == 'object') {
-            if (`${value.data ?? ''}`.startsWith(this.HELD)) {
-                found.push(value);
-            }
-            Object.values(value).forEach(v => this.heldMedia(v, found));
-        }
-        return found;
-    }
-
-    /** The pictures of the clips (references, keyframes) that VideoStages holds only in the open page. */
-    heldPictures(doc) {
-        return doc.clips.flatMap(c => [...(c.references || []).filter(r => r.kind == 'image').map(r => r.uploadedMedia), ...(c.keyframes || []).map(k => k.uploadedImage)])
-            .filter(m => `${m?.data ?? ''}`.startsWith(this.HELD));
-    }
-
-    mediaKey(m) {
-        return `${m.data} ${m.fileName}`;
-    }
-
-    /** A picture was just written with its data: as soon as VideoStages has swapped that for its short handle, the handle is known to be good. */
-    async learnHandles(el, names) {
-        for (let i = 0; i < 50; i++) {
-            if (el !== this.dataInput()) {
-                return; // Swarm built its fields anew meanwhile
-            }
-            if (!el.value.includes('"data:')) {
-                this.heldPictures(this.readDoc()).filter(m => names.has(m.fileName)).forEach(m => this.goodMedia.add(this.mediaKey(m)));
-                return;
-            }
-            await new Promise(r => setTimeout(r, 50));
-        }
-    }
-
-    /** After a reload VideoStages knows only the names of its uploaded pictures and stops every start with "Reselect browser-local
-     * VideoStages media" (owner 2026-12-24: "THIS is inevitable, or fixable?"). The project's pictures are then read from their files again.
-     * Looked at once a second and before Generate, not only when the page comes up: Swarm and VideoStages put other copies of the project back
-     * later on, with other handles (same day, after a restart). A picture that is fine is just written again and keeps its handle. */
-    async fillPictures() {
-        let el = this.dataInput();
-        if (!el || !el.value.includes(this.HELD) || el.value == this.picturesSeen) {
-            return;
-        }
-        let key = m => this.mediaKey(m);
-        let missing = doc => this.heldPictures(doc).filter(m => !this.goodMedia.has(key(m)) && this.proj.pictures.some(p => this.baseName(p) == m.fileName));
-        let pictures = {}, problems = [];
-        for (let name of new Set(missing(this.readDoc()).map(m => m.fileName))) {
-            let path = this.proj.pictures.find(p => this.baseName(p) == name);
-            this.fillTries[name] = (this.fillTries[name] || 0) + 1;
-            if (this.fillTries[name] > 5) {
-                if (this.fillTries[name] == 6) {
-                    problems.push(`${path}: VideoStages does not keep it`);
-                }
-                continue;
-            }
-            try {
-                pictures[name] = await this.image(path);
-            }
-            catch (e) {
-                this.fillTries[name] = 6; // said once
-                problems.push(`${path}: ${e.message}`);
-            }
-        }
-        let doc = this.readDoc();
-        let back = new Set(missing(doc).filter(m => pictures[m.fileName]));
-        if (back.size) {
-            let good = new Set(this.heldPictures(doc).filter(m => this.goodMedia.has(key(m))));
-            this.heldMedia(doc).forEach((m, i) => {
-                if (back.has(m)) {
-                    m.data = pictures[m.fileName];
-                }
-                else if (!this.filledOnce && !good.has(m)) {
-                    // Lost with the reload and no project picture. It gets a name of its own: VideoStages numbers its media from 1 again, so the
-                    // old number would now show one of the new pictures.
-                    m.data = `${this.HELD}lost-${i}`;
-                }
-            });
-            this.writeDoc(doc);
-            await this.learning;
-            back.forEach(m => this.goodNow(m.fileName) && delete this.fillTries[m.fileName]);
-            if (this.isOpen()) {
-                this.render();
-            }
-        }
-        this.filledOnce = true;
-        this.picturesSeen = missing(this.readDoc()).some(m => (this.fillTries[m.fileName] || 0) < 6) ? null : this.dataInput()?.value;
-        if (problems.length) {
-            this.fail('MoviePanel: these project pictures could not be put back into VideoStages:\n' + problems.join('\n'));
-        }
-    }
-
-    goodNow(name) {
-        return this.heldPictures(this.readDoc()).filter(m => m.fileName == name).every(m => this.goodMedia.has(this.mediaKey(m)));
-    }
-
-    /** VideoStages' own test, the one it does at every start: true when it lost a picture that its data names. */
-    mediaLost() {
-        if (!this.dataInput()?.value.includes(this.HELD)) {
-            return false;
-        }
-        this.testingMedia = true;
-        try {
-            mainGenHandler.getGenInput({}, {});
-            return false;
-        }
-        catch (e) {
-            return `${e?.message}`.includes('Reselect browser-local');
-        }
-        finally {
-            this.testingMedia = false;
-        }
-    }
-
-    /** VideoStages puts its "Reselect browser-local ..." on the screen whenever anything collects the page's settings, not only at Generate: other
-     * extensions do, and mediaLost here does (owner 2026-12-24, after a refresh: "the point would be to not get a fucking error popup").
-     * Held back while the panel can still put the pictures back; shown when it could not. */
-    holdMediaMessage() {
-        let show = window.showError, panel = this;
-        window.showError = function(message, ...rest) {
-            if (`${message}`.includes('Reselect browser-local VideoStages media')) {
-                if (panel.testingMedia) {
-                    return; // the panel's own test: never on the screen
-                }
-                if (!panel.mediaGone) {
-                    panel.testedData = null; // looked at within a second
-                    return;
-                }
-            }
-            return show.call(this, message, ...rest);
-        };
-    }
-
-    /** Swarm switches a group on when one of its fields changes, also when a script writes it: every edit in the panel ticked VideoStages again
-     * (owner 2026-12-24: "VS enabled itself again"). After a script's write the switch goes back to how it was; the switch itself still works. */
-    keepSwitch() {
-        for (let type of ['change', 'focus']) {
-            window.addEventListener(type, e => {
-                if (e.isTrusted || !e.target.closest?.('#input_group_content_videostages')) {
-                    return;
-                }
-                let toggle = document.getElementById('input_group_content_videostages_toggle');
-                if (!toggle || toggle.checked) {
-                    return;
-                }
-                // added now, it runs after Swarm's own listener on the field
-                e.target.addEventListener(type, () => {
-                    if (toggle.checked) {
-                        toggle.checked = false;
-                        doToggleGroup('input_group_content_videostages');
-                    }
-                }, { once: true });
-            }, true);
-        }
-    }
-
-    /** Once a second: data that VideoStages has not been tested with yet is tested, and lost pictures are put back at once. */
-    async lookForLost() {
-        await this.picturesReady();
-        let value = this.dataInput()?.value;
-        if (!value || value == this.testedData || this.lookingForLost || value.includes('"data:')) {
-            return;
-        }
-        this.lookingForLost = true;
-        try {
-            if (this.mediaLost()) {
-                await this.refillLost();
-            }
-            this.testedData = this.dataInput()?.value;
-        }
-        finally {
-            this.lookingForLost = false;
-        }
-    }
-
-    /** Every Generate, whatever button starts it, first makes sure that VideoStages has its pictures, and puts lost ones back. Owner 2026-12-24 about
-     * "Reselect browser-local VideoStages media" after a restart: "now THAT is unacceptable". goodMedia is only what the panel believes: old data that
-     * came back while a picture was being put in had the same file name and counted as there. */
-    guardGenerate() {
-        if (typeof mainGenHandler == 'undefined' || typeof mainGenHandler?.doGenerate != 'function') {
-            setTimeout(() => this.guardGenerate(), 250);
-            return;
-        }
-        let start = mainGenHandler.doGenerate, panel = this;
-        mainGenHandler.doGenerate = function(...args) {
-            if (args[0]?.videostages === null || !panel.mediaLost()) {
-                return start.apply(this, args);
-            }
-            panel.refillLost().then(() => start.apply(this, args)).catch(e => panel.fail(`MoviePanel: nothing started: ${e.message}`));
-        };
-    }
-
-    /** Puts the pictures back until VideoStages' own test passes; after 8 tries its message comes up as before. */
-    async refillLost() {
-        this.mediaGone = false;
-        for (let i = 0; i < 8 && this.mediaLost(); i++) {
-            if (i) {
-                await new Promise(r => setTimeout(r, 500));
-            }
-            await this.filling;
-            this.goodMedia.clear();
-            // a file that could not be read is tried and named once, not 8 times
-            this.fillTries = i ? Object.fromEntries(Object.entries(this.fillTries).filter(([, n]) => n >= 6)) : {};
-            this.picturesSeen = null;
-            await this.picturesReady();
-        }
-        this.mediaGone = this.mediaLost();
-    }
-
-    /** Runs fillPictures, one at a time. Not in the first 3 s: for 2 s after a reload VideoStages puts its own saved data back over every change. */
-    picturesReady() {
-        return this.filling ??= (async () => {
-            try {
-                await new Promise(r => setTimeout(r, Math.max(0, (this.fillFrom ?? 0) - Date.now())));
-                await this.fillPictures();
-            }
-            catch (e) {
-                if (this.fillFailed != e.message) {
-                    this.fillFailed = e.message;
-                    this.fail(`MoviePanel: the pictures could not be put back into VideoStages: ${e.message}`);
-                }
-            }
-            finally {
-                this.filling = null;
-            }
-        })();
+        this.ownFiles(vs);
     }
 
     /** earlier = the name of one of the project's earlier states in the History folder: that state is opened as the project's present, unsaved
@@ -2233,17 +1741,17 @@ class VSPanelUI {
                 let vs = file.videostages;
                 await this.fillFiles(vs, problems);
                 this.writeDoc(vs);
-                this.writePrompt(file.prompt ?? this.promptInput().value);
+                this.writePrompt(this.ownTexts(file.prompt));
             }
             else {
-                // a project from the H3 Prompt Builder: no VideoStages data - one VideoStages clip per builder clip, the first picture as every clip's reference (as the builder's videos were made)
+                // a project from the H3 Prompt Builder: no clip data - one clip per builder clip, the first picture as every clip's reference (as the builder's videos were made)
                 this.writeDoc({ schemaVersion: 11, clips: [] });
                 let parts = this.splitPrompt(this.promptInput().value);
                 parts.segs = parts.segs.filter(s => s.kind != 'videoclip');
                 parts.lead = parts.lead.trimEnd();
                 this.writePrompt(this.joinPrompt(parts));
                 for (let i = 0; i < fieldList.length; i++) {
-                    this.minimaxModel(await this.addVsClip());
+                    this.minimaxModel(this.addOwnClip());
                 }
                 if (continued.some(i => i > 0)) {
                     this.editDoc(d => continued.filter(i => i > 0).forEach(i => d.clips[i - 1].boundaryOut = 'continue'));
@@ -2316,17 +1824,13 @@ class VSPanelUI {
      * as Clip 0's reference. A project open: the picture only joins the pictures. The panel is NOT opened (owner 2026-12-25: "another thing i
      * didn't order / on add to panel, it switches to the panel / so adding THREE gets to be a chore"). */
     async useAsReference(path) {
-        if (!this.dataInput()) {
-            this.fail('Pic box: the page is still loading.');
-            return;
-        }
         path = this.localPath(path);
         let doc;
         try {
             doc = this.readDoc();
         }
         catch (e) {
-            this.fail(`MoviePanel: VideoStages' data could not be read (${e.message}).`);
+            this.fail(`MoviePanel: the clips could not be read (${e.message}).`);
             return;
         }
         if (doc.clips.length == 0 && this.proj.pictures.length == 0) {
@@ -2346,10 +1850,6 @@ class VSPanelUI {
     // ---------- open / close ----------
 
     open() {
-        if (!this.dataInput()) {
-            this.fail('MoviePanel: the page is still loading.');
-            return;
-        }
         this.root.classList.add('show');
         this.render();
         this.showVersions();
@@ -2423,9 +1923,9 @@ class VSPanelUI {
         this.h3Models = (d.files || []).filter(f => f.compat_class == 'minimax-h3').map(f => f.name);
     }
 
-    // ---------- output size: VideoStages' own rules (dimensionPresets.ts, dimensionSnap.ts, rootDefaults.ts, settingsPanel.ts) ----------
+    // ---------- output size (the rules are VideoStages': dimensionPresets.ts, dimensionSnap.ts, rootDefaults.ts, settingsPanel.ts) ----------
 
-    /** Swarm's own size, as VideoStages takes it when the timeline uses the image resolution. */
+    /** Swarm's own size, for "Use image resolution". */
     coreDims() {
         let val = (...ids) => ids.map(id => document.getElementById(id)).find(e => e)?.value;
         let num = (v, d) => { let n = parseFloat(v); return isNaN(n) ? d : n; };
@@ -2494,43 +1994,42 @@ class VSPanelUI {
         return null;
     }
 
-    /** VideoStages' own "Dimension Snap" setting (kept by VideoStages in the browser): 'disabled', 32 or 64. */
+    /** The panel's own "Dimension Snap", kept in this browser: 32 = H3's rule and the default, 64, or 'disabled' = the size goes out as it
+     * is set (owner 2026-12-25: "do whatever is the RULE for H3 by default, but give maniacs like myself the option to disable"; "follow
+     * the rule, but let ppl break it"). */
     dimSnap() {
-        try {
-            let v = JSON.parse(localStorage.getItem('videostages.timeline.authoringSettings') || '{}').dimensionSnap;
-            return v === 32 || v === 64 ? v : 'disabled';
-        }
-        catch (e) {
-            return 'disabled';
-        }
+        let v = this.loadJson('vsp_dimsnap', 32);
+        return v === 64 || v === 'disabled' ? v : 32;
     }
 
     setDimSnap(value) {
-        let all;
-        try {
-            all = JSON.parse(localStorage.getItem('videostages.timeline.authoringSettings') || '{}');
-        }
-        catch (e) {
-            all = {};
-        }
-        all.dimensionSnap = value;
-        localStorage.setItem('videostages.timeline.authoringSettings', JSON.stringify(all));
+        this.saveJson('vsp_dimsnap', value);
     }
 
-    /** The grid sizes snap to: 32 for MiniMax (LTX clips can need more - VideoStages works that out itself), or the Dimension Snap. */
+    /** The grid a size is recognised by and snaps to. */
     snapMultiple() {
         let snap = this.dimSnap();
-        return snap == 'disabled' ? 32 : Math.max(32, snap);
+        return snap == 'disabled' ? 32 : snap;
+    }
+
+    /** A size as the Dimension Snap leaves it. */
+    snapped(width, height) {
+        return this.dimSnap() == 'disabled' ? { width: Math.max(32, Math.round(width)), height: Math.max(32, Math.round(height)) } : this.snapDims(width, height, this.snapMultiple());
     }
 
     fpsInput() {
         return document.getElementById('input_videofps') || document.getElementById('input_videoframespersecond');
     }
 
+    /** The film's length as Make film joins it: each clip's new frames (H3's grid), less what a crossfade lays over the clip before. */
     outputSeconds(doc) {
-        let text = document.getElementById('videostages-editor')?.textContent || '';
-        let m = text.match(/([\d.]+)\s*s output/);
-        return m ? `${m[1]} s output` : `${doc.clips.reduce((s, c) => s + (c.duration || 0), 0)} s of clips`;
+        let frames = 0;
+        this.filmClips(doc).forEach((clip, i) => {
+            let join = this.joinOf(i, doc);
+            let own = clip.initVideo ? Math.round(Number(clip.initVideo.lengthSeconds || 0) * VSWorkflow.FPS) : VSWorkflow.newFrames(Number(clip.duration) || 0, i == 0 || !join.lock);
+            frames += own - (i ? join.fade : 0);
+        });
+        return `${this.tenth(Math.max(0, frames) / VSWorkflow.FPS)} s output`;
     }
 
     clipCard(clip, i, doc) {
@@ -2585,7 +2084,7 @@ class VSPanelUI {
         let tmplOpts = [...this.TEMPLATES, { v: this.RAW, l: 'text (no fields)' }];
         if (!f) {
             let txt = body ?? '';
-            let inner = `<div class="vsp-hint">This clip has no panel fields (made in VideoStages, or before the panel). Its prompt as text - or pick a template to fill fields instead.</div>`
+            let inner = `<div class="vsp-hint">This clip has no panel fields. Its prompt as text - or pick a template to fill fields instead.</div>`
                 + `<div class="vsp-grid"><div class="vsp-f"><label>Template</label><select data-tmpl="1">${this.opts(['', ...tmplOpts], '')}</select></div>${this.copyPromptHtml(i)}</div>`
                 + `<div class="vsp-f full"><label>Clip prompt</label><textarea rows="10" data-raw="1" data-box="${clip.id}:raw">${this.esc(txt)}</textarea></div>`;
             return this.fold('prompt', `Prompt · Clip ${i + 1}`, 'text', inner);
@@ -2609,7 +2108,7 @@ class VSPanelUI {
             if (outside) {
                 inner += `<div class="vsp-warn">This clip's prompt has text that the fields cannot hold (lines or words outside the template). It is used as it stands here; the next change in a field above writes the fields' text over it.</div>`;
             }
-            inner += `<div class="vsp-f full" style="margin-top:6px"><label>Clip prompt as it goes to Swarm - you can type here, the fields above follow</label><textarea rows="6" data-finaltext="1" data-box="${clip.id}:final">${this.esc(outside ? body : rendered)}</textarea></div>`;
+            inner += `<div class="vsp-f full" style="margin-top:6px"><label>Clip prompt as it goes to H3 - you can type here, the fields above follow</label><textarea rows="6" data-finaltext="1" data-box="${clip.id}:final">${this.esc(outside ? body : rendered)}</textarea></div>`;
         }
         let sum = f.template == this.RAW ? 'text' : `${f.template} · ${[f.values?.shot, f.values?.angle].filter(x => x).join(' ')}`;
         return this.fold('prompt', `Prompt · Clip ${i + 1}`, sum, inner);
@@ -2628,7 +2127,7 @@ class VSPanelUI {
         let mode = clip.boundaryOut || 'cut';
         let inner = `<div class="vsp-grid"><div class="vsp-f"><label>Join to Clip ${i + 2}</label><select data-clip-key="boundaryOut">${this.opts(['cut', 'continue', 'crossfade'], mode)}</select></div>`
             + `<div class="vsp-f"><label>Overlap (frames)</label><input type="number" min="0" step="1" data-clip-key="boundaryOutOverlap" data-num="1" value="${clip.boundaryOutOverlap ?? 0}"></div>`
-            + `<div class="vsp-f chk"><input type="checkbox" id="vsp_carry" data-clip-key="boundaryOutCarryAudio"${clip.boundaryOutCarryAudio ? ' checked' : ''}><label for="vsp_carry">Carry audio</label></div></div>`;
+            + `</div>`;
         return this.fold('join', `Join → Clip ${i + 2}`, `${mode}${mode == 'cut' ? '' : ' · ' + (clip.boundaryOutOverlap ?? 0) + ' f'}`, inner);
     }
 
@@ -2690,7 +2189,7 @@ class VSPanelUI {
         else if (on) {
             part = `<div class="vsp-f full"><div class="vsp-hint">No picture in References yet.</div></div>`;
         }
-        return `<div class="vsp-f chk" title="Generate without VS: ${i ? 'the clip' : 'the film'}'s first frame is this clip's first picture, cut to the film's shape. Off: the picture is only a reference, H3 paints its own version."><input type="checkbox" id="vsp_startpic" data-startpic="1"${on ? ' checked' : ''}><label for="vsp_startpic">Start with the picture itself</label></div>${part}`;
+        return `<div class="vsp-f chk" title="${i ? 'The clip' : 'The film'}'s first frame is this clip's first picture, cut to the film's shape. Off: the picture is only a reference, H3 paints its own version."><input type="checkbox" id="vsp_startpic" data-startpic="1"${on ? ' checked' : ''}><label for="vsp_startpic">Start with the picture itself</label></div>${part}`;
     }
 
     cropText(crop, size) {
@@ -2898,7 +2397,7 @@ class VSPanelUI {
                     + num('upscale', 'Upscale', 0.05)
                     + `<div class="vsp-f"><label>Upscale method</label><select data-stage="${si}" data-skey="upscaleMethod">${this.opts(ups, s.upscaleMethod)}</select></div>`
                     : clip.customSteps ? num('startStep', 'Start at step', 1) + num('stopStep', 'Stop at step (0 = to the end)', 1) : '')
-                + `</div>` + this.keyframeStrengthsHtml(clip, s, si) + this.attentionHtml(s, si, num)
+                + `</div>` + this.attentionHtml(s, si, num)
                 + `<div class="vsp-hint" style="margin-top:6px">LoRAs</div>${loras || '<div class="vsp-hint">none</div>'}`
                 + `<button class="vsp-btn small" data-addlora="${si}" style="margin-top:6px">+ Add LoRA</button></div>`;
         }).join('');
@@ -3127,7 +2626,7 @@ class VSPanelUI {
             inner += `<div class="vsp-hint">${isPrev ? `Previous output: ${(src.durationSeconds || 0).toFixed(1)} s` : `${this.esc(src.fileName || '')} · Detected: ${src.fps > 0 ? src.fps + ' fps' : 'unknown fps'} · ${src.durationSeconds > 0 ? src.durationSeconds.toFixed(1) + ' s' : 'unknown length'}`}</div>`
                 + `<div class="vsp-grid"><div class="vsp-f"><label>In (s)</label><input type="number" min="0" max="${limit}" step="0.1" data-src="in" value="${src.startSeconds}"></div>`
                 + `<div class="vsp-f"><label>Out (s) - the clip's duration follows</label><input type="number" min="1" max="${limit}" step="0.1" data-src="out" value="${this.tenth(src.startSeconds + src.lengthSeconds)}"></div></div>`
-                + `<div class="vsp-hint">${isPrev ? '' : 'This part of the video is the clip as it is, nothing is made again. After a change of In or Out press "Use this video". '}Only with Generate through VideoStages: the first stage refines it using its Control value, later stages refine or upscale it, and a retake regenerates part of it.</div>`
+                + `<div class="vsp-hint">${isPrev ? '' : 'This part of the video is the clip as it is, nothing is made again. After a change of In or Out press "Use this video". '}</div>`
                 + `<button class="vsp-btn small" data-src-remove="1" style="margin-top:6px">Remove source video</button>`;
         }
         return this.fold('src', 'Source video', src ? (isPrev ? 'previous clip' : src.fileName || 'set') : 'none', inner, false);
@@ -3158,7 +2657,7 @@ class VSPanelUI {
             }
             let data;
             try {
-                data = await this.mediaFor(path);
+                data = await this.media(path); // only to read its length and fps: the clip names the file by its path
             }
             catch (e) {
                 this.fail(e.message);
@@ -3170,7 +2669,7 @@ class VSPanelUI {
             this.markDirty();
             this.editDoc(d => {
                 let c = d.clips[this.sel];
-                c.initVideo = { source: 'Upload', data, fileName, fps: probe.fps ?? 0, durationSeconds: probe.duration, startSeconds: 0, lengthSeconds: probe.duration > 0 ? probe.duration : c.duration };
+                c.initVideo = { source: 'Upload', data: '', fileName, fps: probe.fps ?? 0, durationSeconds: probe.duration, startSeconds: 0, lengthSeconds: probe.duration > 0 ? probe.duration : c.duration };
                 this.resizeClip(c, c.initVideo.lengthSeconds);
             });
             await this.redo(this.sel); // at once: there is nothing to make
@@ -3254,7 +2753,7 @@ class VSPanelUI {
             }
             let data;
             try {
-                data = await this.mediaFor(path);
+                data = await this.media(path); // only to read its length
             }
             catch (e) {
                 this.fail(e.message);
@@ -3266,7 +2765,7 @@ class VSPanelUI {
             let probe = await this.probeMedia(data, 'audio');
             this.editDoc(d => {
                 let c = d.clips[this.sel];
-                c.uploadedAudio = { data, fileName };
+                c.uploadedAudio = { data: '', fileName };
                 c.uploadedAudioDurationSeconds = this.tenth(probe.duration || 0);
                 c.uploadedAudioStartSeconds = 0;
                 c.uploadedAudioLengthSeconds = 0;
@@ -3299,7 +2798,7 @@ class VSPanelUI {
         this.render(true);
     }
 
-    /** A stage's Keyframe Strengths, as VideoStages' referenceGuideSection.ts (0-1, one per keyframe). */
+    /** A stage's Keyframe Strengths (0-1, one per keyframe). Another format's: kept, not shown (owner 2026-12-25: "hidden"). */
     keyframeStrengthsHtml(clip, s, si) {
         let kfs = clip.keyframes || [];
         if (!kfs.length) {
@@ -3348,30 +2847,26 @@ class VSPanelUI {
         return this.fold('refs', `References · ${refs.length}`, refs.map(r => r.uploadedMedia?.fileName || r.source).join(', '), inner);
     }
 
-    /** Sections the panel shows folded, with what is set; editing them is in VideoStages' own tab until the panel's next step. */
+    /** RefMods and Voices are shown folded, with what is set: the owner wants them, they are not built yet. Retake, Relay prompts, IC-LoRAs
+     * and Keyframe Strengths are other formats' (owner 2026-12-25: "anything that works only for OTHER formats, we keep in our pocket for
+     * now"; shown or not: "hidden"): what a clip has set for them stays in its data, and Make still says so when it is set. */
+    notBuilt(id, name, sum) {
+        return this.fold(id, name, sum, `<div class="vsp-hint">${name} cannot be edited in the panel yet.</div>`, false, '', true);
+    }
+
     otherSections(clip, i, doc) {
-        let promptText = this.promptInput()?.value || '';
-        let windows = this.splitPrompt(promptText).segs.filter(s => s.kind == 'videoclip' && s.idx == i && s.win !== null).length;
-        let item = (id, name, sum) => this.fold(id, name, sum, `<div class="vsp-hint">Editing ${name} comes with the panel's next step - until then in VideoStages' own tab.</div>`
-            + `<button class="vsp-btn small" data-vstab="1" style="margin-top:6px">Open VideoStages' tab</button>`, false, '', true);
         return this.keyframesSection(clip)
             + this.sourceVideoSection(clip, i, doc)
             + this.audioSection(clip, i, doc)
-            + item('retake', 'Retake', clip.retake ? `${clip.retake.startSeconds}-${clip.retake.startSeconds + clip.retake.lengthSeconds} s` : 'none')
-            + item('relay', 'Relay prompts', `${windows} set`)
-            + item('iclora', 'IC-LoRAs', `${(clip.icLoras || []).length} set`)
-            + item('refmods', 'RefMods', `${(clip.h3RefMods || []).length} set`);
+            + this.notBuilt('refmods', 'RefMods', `${(clip.h3RefMods || []).length} set`);
     }
 
     globalSections(doc) {
-        let item = (id, name, sum) => this.fold(id, name, sum, `<div class="vsp-hint">Editing ${name} comes with the panel's next step - until then in VideoStages' own tab.</div>`
-            + `<button class="vsp-btn small" data-vstab="1" style="margin-top:6px">Open VideoStages' tab</button>`, false, '', true);
-        return item('voices', 'Voices', `${(doc.voices || []).length} set`)
-            + this.outputSection(doc)
-            + item('vsset', 'VideoStages settings', '');
+        return this.notBuilt('voices', 'Voices', `${(doc.voices || []).length} set`)
+            + this.outputSection(doc);
     }
 
-    /** Output size and FPS for the whole video, as VideoStages' settings panel: Aspect Ratio (Swarm's image size, a ratio with a
+    /** Output size and FPS for the whole video: Aspect Ratio (Swarm's image size, a ratio with a
      * side length, or a custom width and height), Dimension Snap, FPS (that is Swarm's own Video FPS). */
     outputSection(doc) {
         let core = this.coreDims();
@@ -3383,7 +2878,7 @@ class VSPanelUI {
         let fps = Math.max(1, Math.round(parseFloat(fpsIn?.value) || 24));
         let ratioOpts = [{ v: 'inherit', l: `Use image resolution (${core.width}×${core.height})` }, ...this.ASPECTS.map(a => ({ v: a.id, l: a.label })), { v: 'custom', l: 'Custom' }];
         let inner = `<div class="vsp-grid"><div class="vsp-f"><label>Aspect Ratio</label><select data-out="ratio">${this.opts(ratioOpts, mode)}</select></div>`
-            + `<div class="vsp-f"><label>Dimension Snap</label><select data-out="snap">${this.opts([{ v: 'disabled', l: 'Disabled' }, { v: '32', l: 'Multiples of 32' }, { v: '64', l: 'Multiples of 64' }], `${snap}`)}</select></div>`;
+            + `<div class="vsp-f"><label>Dimension Snap</label><select data-out="snap">${this.opts([{ v: '32', l: 'Multiples of 32 (H3\'s rule)' }, { v: '64', l: 'Multiples of 64' }, { v: 'disabled', l: 'Off: the size goes out as it is set' }], `${snap}`)}</select></div>`;
         let size;
         if (mode == 'custom') {
             size = { width: doc.width || core.width, height: doc.height || core.height };
@@ -3392,7 +2887,7 @@ class VSPanelUI {
         }
         else if (mode != 'inherit') {
             let side = explicit ? this.sideFor(mode, doc.width, doc.height) : Math.min(4096, Math.max(32, core.side ?? this.sideFor(core.ratio, core.width, core.height)));
-            size = explicit ? { width: doc.width, height: doc.height } : this.snapDims(...Object.values(this.dimsFor(mode, side)), multiple);
+            size = explicit ? { width: doc.width, height: doc.height } : this.snapped(...Object.values(this.dimsFor(mode, side)));
             inner += `<div class="vsp-f"><label>Side Length <span class="vsp-soft">${size.width} × ${size.height}</span></label><input type="number" min="32" max="4096" step="32" data-out="side" value="${side}"></div>`;
         }
         else {
@@ -3404,7 +2899,7 @@ class VSPanelUI {
         return this.fold('output', 'Output settings', `${label} · ${size.width}×${size.height} · ${fps} fps`, inner, false);
     }
 
-    /** A change in the Output settings: written as VideoStages writes it (width/height in its data only when not following Swarm). */
+    /** A change in the Output settings (width/height are in the clip data only when not following Swarm's size). */
     changeOutput(key, value) {
         let core = this.coreDims();
         let multiple = this.snapMultiple();
@@ -3435,12 +2930,12 @@ class VSPanelUI {
                 this.editDoc(d => { delete d.width; delete d.height; });
             }
             else if (value == 'custom') {
-                set(this.snapDims(cur.width, cur.height, multiple));
+                set(this.snapped(cur.width, cur.height));
             }
             else {
                 let side = core.side ?? this.sideFor(core.ratio, core.width, core.height);
                 let raw = this.dimsFor(value, side) || cur;
-                set(this.snapDims(raw.width, raw.height, multiple));
+                set(this.snapped(raw.width, raw.height));
             }
         }
         else {
@@ -3457,10 +2952,10 @@ class VSPanelUI {
                     this.fail('MoviePanel: pick an Aspect Ratio first.');
                     return;
                 }
-                set(this.snapDims(raw.width, raw.height, multiple));
+                set(this.snapped(raw.width, raw.height));
             }
             else {
-                set(this.snapDims(key == 'width' ? n : cur.width, key == 'height' ? n : cur.height, multiple));
+                set(this.snapped(key == 'width' ? n : cur.width, key == 'height' ? n : cur.height));
             }
         }
         this.render(true);
@@ -3497,7 +2992,7 @@ class VSPanelUI {
             doc = this.readDoc();
         }
         catch (e) {
-            this.page.innerHTML = `<div class="vsp-head"><span class="vsp-title">MoviePanel</span><span class="vsp-warn">VideoStages' data could not be read: ${this.esc(e.message)}</span><span class="vsp-spacer"></span><button class="vsp-btn" data-close="1">Close (Esc)</button></div>`;
+            this.page.innerHTML = `<div class="vsp-head"><span class="vsp-title">MoviePanel</span><span class="vsp-warn">The clips could not be read: ${this.esc(e.message)}</span><span class="vsp-spacer"></span><button class="vsp-btn" data-close="1">Close (Esc)</button></div>`;
             this.wire();
             return;
         }
@@ -3513,7 +3008,6 @@ class VSPanelUI {
         let scroll = [...this.root.querySelectorAll('.vsp-col')].map(c => c.scrollTop);
         this.sel = Math.max(0, Math.min(this.sel, doc.clips.length - 1));
         let clip = doc.clips[this.sel];
-        let toggle = document.getElementById('input_group_content_videostages_toggle');
         let next = this.nextTemplate || (doc.clips.length ? 'next_clip' : 'first_clip');
         // clips joined by continue stand in one frame, always (owner 2026-12-25: "maybe put a border around them", "Always"): they are one
         // block, in the film and when a card is dragged. The join row above a block's first clip, how the block begins, stays outside.
@@ -3526,10 +3020,9 @@ class VSPanelUI {
         }
         let left = this.cols.left || 330, mid = this.cols.mid || 640;
         this.page.innerHTML = `<div class="vsp-head"><span class="vsp-title">MoviePanel</span>`
-            + (toggle ? `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>` : '')
             + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button><button class="vsp-btn" data-act="workflow" title="Saves the project as a ComfyUI workflow with locked joins (node pack ComfyUI-H3-TimelineLongVideos) into the Comfy tab's Workflows bar">Save as Comfy workflow</button>`
             + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
-            + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makeenabled" title="Makes one new version of every clip that is switched to Enabled in the list on the left, in the film's order; a clip that continues goes on from the new version of the clip before">Make enabled clips</button><button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><label class="vsp-toggle" title="On: the film is saved without a sound track, and the panel's players are silent. The clips keep their sound, so turning it off again needs no new clips."><input type="checkbox" data-nosound="1"${this.proj.noSound ? ' checked' : ''}> No sound</label><button class="vsp-btn big" data-act="playfilm" title="Plays the film from the ticked versions: joined exactly as Make film joins it, but not saved to Swarm's output. No clip is made; the first time it takes as long as the joining does.">▶ Play film</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button>${this.doneFilm?.proj === this.proj ? '<button class="vsp-btn em big" data-act="donefilm" title="Shows the film that Make film has just saved in the full view of Swarm itself, with the buttons your Swarm shows under it (Star among them)">▶ Finished film</button>' : ''}<button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">${this.hasVs() ? 'Generate without VS' : 'Generate'}</button>${this.hasVs() ? '<button class="vsp-btn em big" data-act="generate">Generate</button>' : ''}<button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
+            + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makeenabled" title="Makes one new version of every clip that is switched to Enabled in the list on the left, in the film's order; a clip that continues goes on from the new version of the clip before">Make enabled clips</button><button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><label class="vsp-toggle" title="On: the film is saved without a sound track, and the panel's players are silent. The clips keep their sound, so turning it off again needs no new clips."><input type="checkbox" data-nosound="1"${this.proj.noSound ? ' checked' : ''}> No sound</label><button class="vsp-btn big" data-act="playfilm" title="Plays the film from the ticked versions: joined exactly as Make film joins it, but not saved to Swarm's output. No clip is made; the first time it takes as long as the joining does.">▶ Play film</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button>${this.doneFilm?.proj === this.proj ? '<button class="vsp-btn em big" data-act="donefilm" title="Shows the film that Make film has just saved in the full view of Swarm itself, with the buttons your Swarm shows under it (Star among them)">▶ Finished film</button>' : ''}<button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before.">Generate</button><button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
             + `<div data-filmspot="1"></div>`
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
             + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button>${doc.clips.length ? `<button class="vsp-btn" data-act="insertclip" title="A new clip right behind Clip ${this.sel + 1}, from the template chosen here, with Clip ${this.sel + 1}'s length, settings and LoRAs and no picture. It begins with a cut. To move a clip, drag its card.">+ Insert after Clip ${this.sel + 1}</button>` : ''}${doc.clips.length ? `<button class="vsp-btn" data-act="addcontinue" title="A new clip that goes on from Clip ${doc.clips.length}, with everything of it: prompt, length, settings, LoRAs and picture. The join is set to continue.">+ Continue</button>` : ''}</div>`
@@ -3838,11 +3331,6 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         else if (act == 'makefilm') this.makeMissing(true);
         else if (act == 'donefilm') this.showDoneFilm();
         else if (act == 'playfilm') this.playFilm();
-        else if (act == 'generate') {
-            // owner: "clicking generate should close the panel"
-            this.close();
-            this.picturesReady().then(() => document.getElementById('alt_generate_button')?.click());
-        }
         else if (act == 'addcontinue') {
             this.addContinued();
         }
@@ -3951,10 +3439,6 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         else if ((x = t.closest('[data-delkf]'))) {
             this.editDoc(d => this.removeKeyframe(d.clips[this.sel], parseInt(x.dataset.delkf)));
             this.render(true);
-        }
-        else if (t.closest('[data-vstab]')) {
-            this.close();
-            document.querySelector('a[href="#VideoStages-Timeline-Tab"]')?.click();
         }
     }
 
@@ -4088,13 +3572,6 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
             }
             this.markDirty();
             this.render(true);
-            return;
-        }
-        if (t.dataset.enable) {
-            let toggle = document.getElementById('input_group_content_videostages_toggle');
-            if (toggle && toggle.checked != t.checked) {
-                toggle.click();
-            }
             return;
         }
         if (t.dataset.nexttmpl) {
@@ -4441,32 +3918,6 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         });
         document.addEventListener('keydown', e => this.onKey(e), true);
         setInterval(() => this.watchComfy(), 1000);
-        this.guardGenerate();
-        let watch = () => {
-            let data = this.dataInput(), promptBox = this.promptInput();
-            if (!data || !promptBox) {
-                setTimeout(watch, 500);
-                return;
-            }
-            let outside = () => {
-                if (!this.own && this.isOpen()) {
-                    clearTimeout(this.outsideTimer);
-                    this.outsideTimer = setTimeout(() => this.render(), 150);
-                }
-            };
-            data.addEventListener('change', outside);
-            promptBox.addEventListener('change', outside);
-        };
-        watch();
-        let lookForLost = () => {
-            if (!this.dataInput()?.value.trim() || !document.querySelector('a[href="#VideoStages-Timeline-Tab"]')) {
-                setTimeout(lookForLost, 500);
-                return;
-            }
-            this.fillFrom = Date.now() + 3000;
-            setInterval(() => this.lookForLost(), 1000);
-        };
-        lookForLost();
         setInterval(() => this.keepTick(), 1000);
         if (this.proj.line?.length && !this.proj.run) {
             this.dropLine(this.proj, 0); // the page went away in between: nothing starts by itself hours later
@@ -4474,9 +3925,8 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         }
         setInterval(() => this.watchRun(), 3000);
         let addButton = () => {
-            // beside VideoStages' own tab; without VideoStages at the end of the same row (Swarm's bottom bar)
-            let link = document.querySelector('a[href="#VideoStages-Timeline-Tab"]'), row = document.getElementById('bottombartabcollection');
-            if (!link && !(row && this.promptInput() && !this.hasVs())) {
+            let row = document.getElementById('bottombartabcollection'); // Swarm's bottom bar
+            if (!row) {
                 setTimeout(addButton, 500);
                 return;
             }
@@ -4487,19 +3937,11 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
                 e.preventDefault();
                 this.open();
             });
-            if (link) {
-                link.closest('li').after(item);
-            }
-            else {
-                row.append(item);
-            }
+            row.append(item);
         };
         addButton();
     }
 }
 
 let vsPanel = new VSPanelUI();
-vsPanel.holdMediaMessage(); // now, not at session start: others are quicker
-vsPanel.keepSwitch();
 sessionReadyCallbacks.push(() => vsPanel.start());
-postParamBuildSteps.push(() => vsPanel.fieldsRebuilt());

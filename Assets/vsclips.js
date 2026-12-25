@@ -78,7 +78,7 @@ Object.assign(VSPanelUI.prototype, {
     },
 
     // ---------- the seed of each clip (owner 2026-12-24: "why the HELL do i have to go to swarm's seed / THAT BELONGS IN THE PANEL, like in the
-    // flow"). As there: a number, a padlock and a dice per clip. Swarm's own Seed field is not used, except by Generate with VideoStages. ----------
+    // flow"). As there: a number, a padlock and a dice per clip. Swarm's own Seed field is not used. ----------
 
     newSeed() {
         return Math.floor(Math.random() * 2147483647);
@@ -157,7 +157,7 @@ Object.assign(VSPanelUI.prototype, {
         let clip = JSON.parse(JSON.stringify(doc.clips[i])), problems = this.saveProblems;
         this.stripClip(clip, i);
         this.saveProblems = problems;
-        for (let key of ['id', 'hue', 'skipped', 'boundaryOut', 'boundaryOutOverlap', 'boundaryOutCarryAudio']) {
+        for (let key of ['id', 'hue', 'skipped', 'boundaryOut', 'boundaryOutOverlap']) {
             delete clip[key];
         }
         let fields = this.proj.fields[doc.clips[i].id];
@@ -273,7 +273,7 @@ Object.assign(VSPanelUI.prototype, {
         }
         let now = doc.clips[i];
         doc.clips[i] = Object.assign(snap.clip, { id: now.id });
-        for (let key of ['hue', 'skipped', 'boundaryOut', 'boundaryOutOverlap', 'boundaryOutCarryAudio']) {
+        for (let key of ['hue', 'skipped', 'boundaryOut', 'boundaryOutOverlap']) {
             if (now[key] !== undefined) {
                 doc.clips[i][key] = now[key];
             }
@@ -546,7 +546,7 @@ Object.assign(VSPanelUI.prototype, {
             return false;
         }
         let selected = clips[this.sel]?.id;
-        let begins = clips.map((c, i) => i ? { mode: clips[i - 1].boundaryOut || 'cut', overlap: clips[i - 1].boundaryOutOverlap, carry: clips[i - 1].boundaryOutCarryAudio } : null);
+        let begins = clips.map((c, i) => i ? { mode: clips[i - 1].boundaryOut || 'cut', overlap: clips[i - 1].boundaryOutOverlap } : null);
         let starts = clips.map((c, i) => this.startsWithPicture(i, doc));
         let order = clips.map((c, i) => i), block = order.splice(first, last - first + 1);
         order.splice(gap > last ? gap - block.length : gap, 0, ...block);
@@ -557,11 +557,8 @@ Object.assign(VSPanelUI.prototype, {
             if (b && b.overlap !== undefined) {
                 clip.boundaryOutOverlap = b.overlap;
             }
-            if (b) {
-                clip.boundaryOutCarryAudio = !!b.carry;
-            }
         });
-        // the sections in Swarm's prompt, the timed windows too, get their clips' new numbers and stand in the new order
+        // the clip texts' sections, the timed windows too, get their clips' new numbers and stand in the new order
         let parts = this.splitPrompt(this.promptInput().value), now = order.map((old, i) => [old, i]).reduce((m, [old, i]) => (m[old] = i, m), {});
         let at = parts.segs.map((s, k) => s.kind == 'videoclip' ? k : -1).filter(k => k >= 0);
         let moved = at.map(k => parts.segs[k]).map((s, k) => ({ s, k, idx: now[s.idx] ?? s.idx })).sort((a, b) => a.idx - b.idx || a.k - b.k);
@@ -606,7 +603,7 @@ Object.assign(VSPanelUI.prototype, {
             }
             await this.loadTemplates();
             let base = doc.clips[after], last = doc.clips.length - 1;
-            let index = await this.addVsClip(); // at the end, as every new clip
+            let index = this.addOwnClip(); // at the end, as every new clip
             this.minimaxModel(index);
             this.editDoc(d => {
                 let clip = d.clips[index];
@@ -1520,7 +1517,7 @@ Object.assign(VSPanelUI.prototype, {
     /** Through Swarm's own Generate, only with the finished workflow in place of the page's settings. keep = Swarm saves the video (the film does,
      * a single clip is only shown: it is kept in its folder). kept = 'film/clip/version' of a single clip, for the moving preview in the panel. */
     toSwarm(workflow, clips, { width, height, shift, files, keep, kept }) {
-        // null = left out: VideoStages checks its data at every start and stops it over a picture it lost ("Reselect browser-local ...")
+        // null = left out: while VideoStages is still installed, it checks its own data at every start and can stop it
         mainGenHandler.doGenerate({ videostages: null }, {}, input => {
             for (let key of Object.keys(input)) {
                 delete input[key];
