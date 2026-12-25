@@ -638,7 +638,7 @@ class PicBoxUI {
             let inPanel = () => typeof vsPanel != 'undefined' && vsPanel.hasPicture(item.path);
             let label = () => reference.textContent = inPanel() ? 'In panel \u2713' : 'To panel';
             label();
-            reference.title = 'Adds the picture to the MoviePanel\'s project pictures; no clip changes, and you stay here. Only in an empty project it starts Clip 0 with it.';
+            reference.title = 'Adds the picture to the MoviePanel\'s project pictures; no clip changes, and you stay here. Only in an empty project it starts Clip 1 with it.';
             reference.addEventListener('click', async () => {
                 await this.useAsReference(item);
                 label();

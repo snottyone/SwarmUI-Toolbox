@@ -459,6 +459,9 @@ class VSPanelUI {
 
     // ---------- the main prompt's <videoclip[n]> sections ----------
 
+    /** The tags count the clips from 0 and the panel shows them from 1 (owner 2026-12-25: "is there any reason to keep the strange numbering
+     * starting at zero?"). The tags stay as they are while VideoStages is installed: it writes the prompt anew from its own clips
+     * (serializeClipPrompts) and drops a section whose number has no clip - counted from 1, that is the last clip's text. */
     splitPrompt(text) {
         let re = /<(videoclip|voice)\[(\d+)\](?::([^>]*))?>/g;
         let segs = [], m, last = 0, lead = null;
@@ -1149,7 +1152,7 @@ class VSPanelUI {
         let clip = doc.clips[index];
         let kept = clip ? this.versionsOf(clip.id) || [] : [];
         let folder = kept[0]?.folder.replace(/\\[^\\]+$/, '');
-        if (!clip || !confirm(`Delete Clip ${index}?${kept.length ? ` It leaves the project; its ${kept.length} kept version${kept.length == 1 ? '' : 's'} stay in ${folder}` : ''}`)) {
+        if (!clip || !confirm(`Delete Clip ${index + 1}?${kept.length ? ` It leaves the project; its ${kept.length} kept version${kept.length == 1 ? '' : 's'} stay in ${folder}` : ''}`)) {
             return;
         }
         this.removeClipSections(index);
@@ -1372,7 +1375,7 @@ class VSPanelUI {
             }
             // VideoStages holds the upload's data only in this page (its 'vst-browser-media:' handle) - it cannot go into the file
             if (`${ref.uploadedMedia?.data || ''}`.startsWith('vst-browser-media:')) {
-                this.saveProblems.push(`Clip ${ci}: reference ${name || ref.source} is not a project picture - left out of the file`);
+                this.saveProblems.push(`Clip ${ci + 1}: reference ${name || ref.source} is not a project picture - left out of the file`);
                 return false;
             }
             return true;
@@ -1386,7 +1389,7 @@ class VSPanelUI {
                 k.uploadedImage.data = '';
             }
             else if (`${k.uploadedImage?.data || ''}`.startsWith('vst-browser-media:')) {
-                this.saveProblems.push(`Clip ${ci}: keyframe ${ki} picture ${name || ''} is not a project picture - saved without its picture`);
+                this.saveProblems.push(`Clip ${ci + 1}: keyframe ${ki} picture ${name || ''} is not a project picture - saved without its picture`);
                 k.uploadedImage = null;
             }
         });
@@ -1402,7 +1405,7 @@ class VSPanelUI {
                 m.data = '';
             }
             else if (`${m.data}`.startsWith('vst-browser-media:')) {
-                this.saveProblems.push(`Clip ${ci}: ${what} ${m.fileName || ''} was not picked by path - saved without it`);
+                this.saveProblems.push(`Clip ${ci + 1}: ${what} ${m.fileName || ''} was not picked by path - saved without it`);
                 holder[key] = null;
             }
         };
@@ -1675,13 +1678,13 @@ class VSPanelUI {
                         return;
                     }
                     if (v.info.width != size.width || v.info.height != size.height) {
-                        this.fail(`MoviePanel: nothing started: Clip ${c.index}'s video is ${v.info.width} × ${v.info.height}, the project ${size.width} × ${size.height}. Set the project to the video's size.`);
+                        this.fail(`MoviePanel: nothing started: Clip ${c.index + 1}'s video is ${v.info.width} × ${v.info.height}, the project ${size.width} × ${size.height}. Set the project to the video's size.`);
                         return;
                     }
                     Object.assign(c, v.info.made, { index: c.index, folder: v.folder });
                 }
                 let problems = VSWorkflow.joinProblems(clips);
-                clips.forEach((c, k) => c.lock > clips[k - 1]?.length && problems.push(`Clip ${clips[k - 1].index}: shorter than the ${c.lock} frames that the next clip takes over`));
+                clips.forEach((c, k) => c.lock > clips[k - 1]?.length && problems.push(`Clip ${clips[k - 1].index + 1}: shorter than the ${c.lock} frames that the next clip takes over`));
                 if (problems.length) {
                     this.fail('MoviePanel: nothing started:\n' + problems.join('\n'));
                     return;
@@ -1729,14 +1732,14 @@ class VSPanelUI {
             await this.writeWorkflow(name, workflow);
             this.setTimeline(clips.map(c => c.seed));
             let frames = clips.map((c, k) => VSWorkflow.newFrames(c.seconds, k == 0 || !c.lock));
-            let notes = [`Clips: ${clips.map((c, k) => `${c.index} = ${this.tenth(frames[k] / VSWorkflow.FPS)} s`).join(', ')} (H3 only does certain lengths, rounded up)`,
+            let notes = [`Clips: ${clips.map((c, k) => `${c.index + 1} = ${this.tenth(frames[k] / VSWorkflow.FPS)} s`).join(', ')} (H3 only does certain lengths, rounded up)`,
                 `Seeds: ${clips.map(c => c.seed).join(', ')} (new ones, except where the clip's padlock is closed)`];
             if (size.width != wanted.width || size.height != wanted.height) {
                 notes.push(`Size: ${size.width} × ${size.height} instead of ${wanted.width} × ${wanted.height} (steps of 32)`);
             }
             let doc = this.readDoc(), starts = clips.map(c => c.index).filter(i => i > 0 && !this.isContinued(i, doc) && this.startsWithPicture(i, doc) || this.cropOf(i, doc));
             if (starts.length) {
-                notes.push(`Not in the workflow: starting with the picture itself (Clip ${starts.join(', ')}), there it is only a reference`);
+                notes.push(`Not in the workflow: starting with the picture itself (Clip ${starts.map(n => n + 1).join(', ')}), there it is only a reference`);
             }
             let ownLoras = [...document.getElementById('input_loras')?.selectedOptions || []].map(o => o.value).filter(v => v);
             if (ownLoras.length) {
@@ -2507,7 +2510,7 @@ class VSPanelUI {
         let shot = f && f.template != this.RAW ? [f.values?.shot, f.values?.angle].filter(x => x).join(' ') : '';
         let hue = typeof clip.hue == 'number' ? `hsl(${clip.hue} 60% 55%)` : '#7855e1';
         return `<div class="vsp-clip${i == this.sel ? ' sel' : ''}${clip.skipped ? ' skipped' : ''}" data-clip="${i}" style="--hue:${hue}">`
-            + `<span class="vsp-x x" data-delclip="${i}" title="Delete clip">✕</span><span class="n">${i}</span>`
+            + `<span class="vsp-x x" data-delclip="${i}" title="Delete clip">✕</span><span class="n">${i + 1}</span>`
             + `<div class="meta">${(clip.stages || []).length} stage · ${clip.duration} s · ${this.esc(f ? f.template : 'no fields')}${clip.skipped ? ' · skipped' : ''}</div>`
             + `<div class="ptxt">${this.esc([shot, text].filter(x => x).join(' · ').replace(/\s+/g, ' ')) || '&nbsp;'}</div>${this.cardVersion(clip, i, doc)}</div>`;
     }
@@ -2544,7 +2547,7 @@ class VSPanelUI {
 
     copyPromptHtml(i) {
         let others = this.readDoc().clips.map((c, k) => k).filter(k => k != i);
-        return others.length ? `<div class="vsp-f"><label>Copy prompt from</label><select data-copyprompt="1" title="Fills this clip's prompt fields with those of another clip, as a new [next]"><option value="">Clip …</option>${others.map(k => `<option value="${k}">Clip ${k}</option>`).join('')}</select></div>` : '';
+        return others.length ? `<div class="vsp-f"><label>Copy prompt from</label><select data-copyprompt="1" title="Fills this clip's prompt fields with those of another clip, as a new [next]"><option value="">Clip …</option>${others.map(k => `<option value="${k}">Clip ${k + 1}</option>`).join('')}</select></div>` : '';
     }
 
     promptSection(clip, i) {
@@ -2556,7 +2559,7 @@ class VSPanelUI {
             let inner = `<div class="vsp-hint">This clip has no panel fields (made in VideoStages, or before the panel). Its prompt as text - or pick a template to fill fields instead.</div>`
                 + `<div class="vsp-grid"><div class="vsp-f"><label>Template</label><select data-tmpl="1">${this.opts(['', ...tmplOpts], '')}</select></div>${this.copyPromptHtml(i)}</div>`
                 + `<div class="vsp-f full"><label>Clip prompt</label><textarea rows="10" data-raw="1" data-box="${clip.id}:raw">${this.esc(txt)}</textarea></div>`;
-            return this.fold('prompt', `Prompt · Clip ${i}`, 'text', inner);
+            return this.fold('prompt', `Prompt · Clip ${i + 1}`, 'text', inner);
         }
         let continued = this.isContinued(i, this.readDoc()), rendered = this.renderClip(f, continued);
         let outside = body !== null && !this.isOwnText(body, f, continued);
@@ -2576,13 +2579,13 @@ class VSPanelUI {
             inner += `<div class="vsp-f full" style="margin-top:6px"><label>Clip prompt as it goes to Swarm - you can type here, the fields above follow</label><textarea rows="6" data-finaltext="1" data-box="${clip.id}:final">${this.esc(outside ? body : rendered)}</textarea></div>`;
         }
         let sum = f.template == this.RAW ? 'text' : `${f.template} · ${[f.values?.shot, f.values?.angle].filter(x => x).join(' ')}`;
-        return this.fold('prompt', `Prompt · Clip ${i}`, sum, inner);
+        return this.fold('prompt', `Prompt · Clip ${i + 1}`, sum, inner);
     }
 
     /** The join between two clip cards in the left column: the same list and overlap as in the Join section, for the clip above it. */
     joinRow(clip, i) {
         let mode = clip.boundaryOut || 'cut';
-        return `<div class="vsp-join">↓ <select data-join="${i}" title="How Clip ${i} joins Clip ${i + 1}">${this.opts(['cut', 'continue', 'crossfade'], mode)}</select>${mode == 'cut' ? '' : ` <input type="number" min="0" step="1" data-joinov="${i}" title="Overlap (frames)" value="${clip.boundaryOutOverlap ?? 0}"> f`} ↓</div>`;
+        return `<div class="vsp-join">↓ <select data-join="${i}" title="How Clip ${i + 1} joins Clip ${i + 2}">${this.opts(['cut', 'continue', 'crossfade'], mode)}</select>${mode == 'cut' ? '' : ` <input type="number" min="0" step="1" data-joinov="${i}" title="Overlap (frames)" value="${clip.boundaryOutOverlap ?? 0}"> f`} ↓</div>`;
     }
 
     joinSection(clip, i, doc) {
@@ -2590,10 +2593,10 @@ class VSPanelUI {
             return '';
         }
         let mode = clip.boundaryOut || 'cut';
-        let inner = `<div class="vsp-grid"><div class="vsp-f"><label>Join to Clip ${i + 1}</label><select data-clip-key="boundaryOut">${this.opts(['cut', 'continue', 'crossfade'], mode)}</select></div>`
+        let inner = `<div class="vsp-grid"><div class="vsp-f"><label>Join to Clip ${i + 2}</label><select data-clip-key="boundaryOut">${this.opts(['cut', 'continue', 'crossfade'], mode)}</select></div>`
             + `<div class="vsp-f"><label>Overlap (frames)</label><input type="number" min="0" step="1" data-clip-key="boundaryOutOverlap" data-num="1" value="${clip.boundaryOutOverlap ?? 0}"></div>`
             + `<div class="vsp-f chk"><input type="checkbox" id="vsp_carry" data-clip-key="boundaryOutCarryAudio"${clip.boundaryOutCarryAudio ? ' checked' : ''}><label for="vsp_carry">Carry audio</label></div></div>`;
-        return this.fold('join', `Join → Clip ${i + 1}`, `${mode}${mode == 'cut' ? '' : ' · ' + (clip.boundaryOutOverlap ?? 0) + ' f'}`, inner);
+        return this.fold('join', `Join → Clip ${i + 2}`, `${mode}${mode == 'cut' ? '' : ' · ' + (clip.boundaryOutOverlap ?? 0) + ' f'}`, inner);
     }
 
     clipSettings(clip, i) {
@@ -2678,7 +2681,7 @@ class VSPanelUI {
             return;
         }
         let W = img.naturalWidth, H = img.naturalHeight, ratio = size.width / size.height, most = Math.min(W, H * ratio), least = Math.min(64, most);
-        let pop = this.popup(`<span style="font-weight:600">Clip ${i} starts on this part</span><span class="vsp-soft">drag inside: move · corner: size · outside: new frame</span>`,
+        let pop = this.popup(`<span style="font-weight:600">Clip ${i + 1} starts on this part</span><span class="vsp-soft">drag inside: move · corner: size · outside: new frame</span>`,
             `<div class="vsp-crop"><div class="cp"><div class="cf"><i data-c="00"></i><i data-c="10"></i><i data-c="01"></i><i data-c="11"></i></div></div></div>`
             + `<div class="ph"><button class="vsp-btn use">Use this part</button><button class="vsp-btn whole">Whole picture</button><span class="vsp-soft info"></span></div>`);
         let view = pop.querySelector('.vsp-crop'), box = pop.querySelector('.cp'), frame = pop.querySelector('.cf');
@@ -2818,7 +2821,7 @@ class VSPanelUI {
                 have.filter(x => value(x) != usual).forEach(x => (found[x.i] ??= []).push(text(value(x)) + (si ? ` (S${si})` : '')));
             }
         }
-        return Object.keys(found).map(i => `Clip ${i}: ${found[i].join(', ')}`);
+        return Object.keys(found).map(i => `Clip ${+i + 1}: ${found[i].join(', ')}`);
     }
 
     /** Beside the Generate buttons, so that a leftover in one clip cannot hide. */
@@ -3162,7 +3165,7 @@ class VSPanelUI {
      * with In / Out. */
     audioSection(clip, i, doc) {
         let fromClip = this.audioOnlyBefore(doc.clips, i);
-        let options = fromClip !== null ? [{ v: 'Previous Clip', l: `Clip ${fromClip} audio` }]
+        let options = fromClip !== null ? [{ v: 'Previous Clip', l: `Clip ${fromClip + 1} audio` }]
             : [{ v: 'Native', l: 'Native' }, { v: 'Upload', l: 'Upload (a file by path)' }, { v: 'ControlNet', l: 'ControlNet' }, ...(i > 0 ? [{ v: 'Previous Clip', l: 'Previous Clip Output' }] : [])];
         let source = fromClip !== null ? 'Previous Clip' : (clip.audioSource || 'Native');
         let canLength = ['Upload', 'Previous Clip', 'ControlNet'].includes(source) || /^AceStepFun/i.test(source);
@@ -3305,9 +3308,9 @@ class VSPanelUI {
         inner += `<button class="vsp-btn small" data-pickpic="1" style="margin-top:6px">Pick from project pictures</button>`;
         if (i > 0) {
             let any = this.missingPictures(doc.clips, i).length > 0;
-            inner += ` <button class="vsp-btn small" data-copypics="1" style="margin-top:6px"${any ? '' : ' disabled'} title="${any ? `Adds the pictures of Clip ${i - 1}` : `Clip ${i - 1} has no picture that is missing here`}">Copy from Clip ${i - 1}</button>`;
+            inner += ` <button class="vsp-btn small" data-copypics="1" style="margin-top:6px"${any ? '' : ' disabled'} title="${any ? `Adds the pictures of Clip ${i}` : `Clip ${i} has no picture that is missing here`}">Copy from Clip ${i}</button>`;
             let last = this.picked(doc.clips[i - 1].id);
-            inner += ` <button class="vsp-btn small" data-lastframe="1" style="margin-top:6px"${last ? '' : ' disabled'} title="${last ? `Adds the last frame of Clip ${i - 1}'s ${this.shortName(last.version)} ✓ as one more picture: what the clip before ended on` : `Clip ${i - 1} has no finished version with the ✓`}">Last frame of Clip ${i - 1}</button>`;
+            inner += ` <button class="vsp-btn small" data-lastframe="1" style="margin-top:6px"${last ? '' : ' disabled'} title="${last ? `Adds the last frame of Clip ${i}'s ${this.shortName(last.version)} ✓ as one more picture: what the clip before ended on` : `Clip ${i} has no finished version with the ✓`}">Last frame of Clip ${i}</button>`;
         }
         return this.fold('refs', `References · ${refs.length}`, refs.map(r => r.uploadedMedia?.fileName || r.source).join(', '), inner);
     }
@@ -3315,7 +3318,7 @@ class VSPanelUI {
     /** Sections the panel shows folded, with what is set; editing them is in VideoStages' own tab until the panel's next step. */
     otherSections(clip, i, doc) {
         let promptText = this.promptInput()?.value || '';
-        let windows = (promptText.match(new RegExp(`<videoclip\\[${i}\\]:[^>]+>`, 'g')) || []).length;
+        let windows = this.splitPrompt(promptText).segs.filter(s => s.kind == 'videoclip' && s.idx == i && s.win !== null).length;
         let item = (id, name, sum) => this.fold(id, name, sum, `<div class="vsp-hint">Editing ${name} comes with the panel's next step - until then in VideoStages' own tab.</div>`
             + `<button class="vsp-btn small" data-vstab="1" style="margin-top:6px">Open VideoStages' tab</button>`, false, '', true);
         return this.keyframesSection(clip)
@@ -3496,13 +3499,13 @@ class VSPanelUI {
             + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makeenabled" title="Makes one new version of every clip that is switched to Enabled in the list on the left, in the film's order; a clip that continues goes on from the new version of the clip before">Make enabled clips</button><button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><label class="vsp-toggle" title="On: the film is saved without a sound track, and the panel's players are silent. The clips keep their sound, so turning it off again needs no new clips."><input type="checkbox" data-nosound="1"${this.proj.noSound ? ' checked' : ''}> No sound</label><button class="vsp-btn big" data-act="playfilm" title="Plays the film from the ticked versions: joined exactly as Make film joins it, but not saved to Swarm's output. No clip is made; the first time it takes as long as the joining does.">▶ Play film</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button>${this.doneFilm?.proj === this.proj ? '<button class="vsp-btn em big" data-act="donefilm" title="Shows the film that Make film has just saved in the full view of Swarm itself, with the buttons your Swarm shows under it (Star among them)">▶ Finished film</button>' : ''}<button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">${this.hasVs() ? 'Generate without VS' : 'Generate'}</button>${this.hasVs() ? '<button class="vsp-btn em big" data-act="generate">Generate</button>' : ''}<button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
             + `<div data-filmspot="1"></div>`
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
-            + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button>${doc.clips.length ? `<button class="vsp-btn" data-act="insertclip" title="A new clip right behind Clip ${this.sel}, from the template chosen here, with Clip ${this.sel}'s length, settings and LoRAs and no picture. It begins with a cut. To move a clip, drag its card.">+ Insert after Clip ${this.sel}</button>` : ''}${doc.clips.length ? `<button class="vsp-btn" data-act="addcontinue" title="A new clip that goes on from Clip ${doc.clips.length - 1}, with everything of it: prompt, length, settings, LoRAs and picture. The join is set to continue.">+ Continue</button>` : ''}</div>`
+            + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button>${doc.clips.length ? `<button class="vsp-btn" data-act="insertclip" title="A new clip right behind Clip ${this.sel + 1}, from the template chosen here, with Clip ${this.sel + 1}'s length, settings and LoRAs and no picture. It begins with a cut. To move a clip, drag its card.">+ Insert after Clip ${this.sel + 1}</button>` : ''}${doc.clips.length ? `<button class="vsp-btn" data-act="addcontinue" title="A new clip that goes on from Clip ${doc.clips.length}, with everything of it: prompt, length, settings, LoRAs and picture. The join is set to continue.">+ Continue</button>` : ''}</div>`
             + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
             + `<button class="vsp-btn small" data-act="picbox" style="margin-top:6px" title="Pick pictures from the Pic box">Pic box…</button> <button class="vsp-btn small" data-act="addpics" style="margin-top:6px" title="Add pictures by their paths">Add…</button><div class="vsp-paste"><textarea rows="3" placeholder="Picture paths, one per line"></textarea><button class="vsp-btn small" data-act="addpaths">Add these</button></div></div>`
             + `<div class="vsp-grip" data-grip="left"></div>`
-            + `<div class="vsp-col" style="width:${mid}px;flex:none">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel}</h3>${this.takesRow(clip, this.sel, doc)}<div class="vsp-own">${this.promptSection(clip, this.sel)}</div>${this.joinSection(clip, this.sel, doc)}` : '<div class="vsp-hint">Add a clip to start.</div>') + `</div>`
+            + `<div class="vsp-col" style="width:${mid}px;flex:none">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel + 1}</h3>${this.takesRow(clip, this.sel, doc)}<div class="vsp-own">${this.promptSection(clip, this.sel)}</div>${this.joinSection(clip, this.sel, doc)}` : '<div class="vsp-hint">Add a clip to start.</div>') + `</div>`
             + `<div class="vsp-grip" data-grip="mid"></div>`
-            + `<div class="vsp-right"><div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel} settings</h3><div class="vsp-own">${this.clipSettings(clip, this.sel)}${this.stagesSection(clip, doc)}${this.refsSection(clip, this.sel, doc)}${this.otherSections(clip, this.sel, doc)}</div>` : '')
+            + `<div class="vsp-right"><div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel + 1} settings</h3><div class="vsp-own">${this.clipSettings(clip, this.sel)}${this.stagesSection(clip, doc)}${this.refsSection(clip, this.sel, doc)}${this.otherSections(clip, this.sel, doc)}</div>` : '')
             + `<h3 class="vsp-colhead" style="margin-top:16px">For all clips</h3>${this.globalSections(doc)}</div></div></div>`;
         if (this.big && this.big.proj !== this.proj) {
             this.closeBig(); // another project was opened
@@ -3846,7 +3849,7 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         }
         else if ((x = t.closest('[data-delstage]'))) {
             let si = parseInt(x.dataset.delstage);
-            if (confirm(`Delete stage S${si} of Clip ${this.sel}?`)) {
+            if (confirm(`Delete stage S${si} of Clip ${this.sel + 1}?`)) {
                 this.editDoc(doc => doc.clips[this.sel].stages.splice(si, 1));
                 this.render();
             }
@@ -3876,7 +3879,7 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         }
         else if ((x = t.closest('[data-addkf]'))) {
             if (x.dataset.addkf == 'pic') {
-                this.pickPicture(`Keyframe picture for Clip ${this.sel}`, path => this.keyframePicture(-1, path, true));
+                this.pickPicture(`Keyframe picture for Clip ${this.sel + 1}`, path => this.keyframePicture(-1, path, true));
             }
             else {
                 // VideoStages' buildDefaultRef: the refiner output at frame 1
@@ -3916,7 +3919,7 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         }
     }
 
-    pickPicture(title = `Picture for Clip ${this.sel}`, onPick = path => this.setReference(this.sel, path)) {
+    pickPicture(title = `Picture for Clip ${this.sel + 1}`, onPick = path => this.setReference(this.sel, path)) {
         if (!this.proj.pictures.length) {
             this.fail('MoviePanel: the project has no pictures yet (Pic box… or Add… under Project pictures).');
             return;

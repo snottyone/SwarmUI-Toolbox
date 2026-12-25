@@ -58,7 +58,7 @@ class VSWorkflow {
         }
         let previous = null, previousIndex = -1;
         (doc.clips || []).forEach((clip, i) => {
-            let bad = why => problems.push(`Clip ${i}: ${why}`);
+            let bad = why => problems.push(`Clip ${i + 1}: ${why}`);
             let stages = clip.stages || [];
             if (clip.skipped) {
                 return;
@@ -103,7 +103,7 @@ class VSWorkflow {
             if (parts.segs.some(s => s.kind == 'videoclip' && s.idx == i && s.win !== null)) bad('texts for parts of the clip');
             let join = previous ? previous.boundaryOut || 'cut' : null;
             if (join && join != 'continue' && join != 'cut' && !(own && join == 'crossfade')) {
-                problems.push(`Clip ${previousIndex}: the join to Clip ${i} is '${join}', the workflow only has 'continue' and 'cut'`);
+                problems.push(`Clip ${previousIndex + 1}: the join to Clip ${i + 1} is '${join}', the workflow only has 'continue' and 'cut'`);
             }
             let body = text(i);
             if (!body) {
@@ -143,7 +143,7 @@ class VSWorkflow {
         clips.forEach((c, k) => {
             let before = clips[k - 1];
             if (k && before.seconds && VSWorkflow.newFrames(before.seconds, k == 1 || !before.lock) + (k > 1 ? before.lock : 0) < c.lock) {
-                problems.push(`Clip ${before.index}: shorter than the ${c.lock} frames that the next clip takes over`);
+                problems.push(`Clip ${before.index + 1}: shorter than the ${c.lock} frames that the next clip takes over`);
             }
         });
         return { clips, problems };
@@ -167,13 +167,13 @@ class VSWorkflow {
             audioVae: need(lists.vae, 'MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors', 'the audio VAE')
         };
         for (let c of clips.filter(x => !x.video)) {
-            c.model = need(lists.unet, c.model, `Clip ${c.index}'s model`);
+            c.model = need(lists.unet, c.model, `Clip ${c.index + 1}'s model`);
             for (let l of c.loras) {
-                l.name = VSWorkflow.findLora(lists.lora, l.name, `Clip ${c.index}'s LoRA`, problems);
+                l.name = VSWorkflow.findLora(lists.lora, l.name, `Clip ${c.index + 1}'s LoRA`, problems);
             }
-            if (c.attention) need(lists.attention, c.attention, `Clip ${c.index}'s attention`);
-            need(lists.sampler, c.sampler, `Clip ${c.index}'s sampler`);
-            need(lists.scheduler, c.scheduler, `Clip ${c.index}'s scheduler`);
+            if (c.attention) need(lists.attention, c.attention, `Clip ${c.index + 1}'s attention`);
+            need(lists.sampler, c.sampler, `Clip ${c.index + 1}'s sampler`);
+            need(lists.scheduler, c.scheduler, `Clip ${c.index + 1}'s scheduler`);
         }
         return { files, problems };
     }
@@ -197,13 +197,13 @@ class VSWorkflow {
         clips.forEach((c, k) => {
             let next = clips[k + 1], frames = VSWorkflow.clipFrames(clips, k);
             if (k && c.join == 'crossfade' && !(c.fade > 0 && c.fade < Math.min(frames, VSWorkflow.clipFrames(clips, k - 1)))) {
-                problems.push(`Clip ${clips[k - 1].index}: a crossfade of ${c.fade} frames to Clip ${c.index} is not possible`);
+                problems.push(`Clip ${clips[k - 1].index + 1}: a crossfade of ${c.fade} frames to Clip ${c.index + 1} is not possible`);
                 return;
             }
             let comesIn = k ? c.fade || Math.floor(c.lock / 2) : 0;
             let goes = next ? next.fade || Math.ceil(next.lock / 2) : 0;
             if (comesIn > frames - goes) {
-                problems.push(`Clip ${c.index}: too short for the joins on both sides`);
+                problems.push(`Clip ${c.index + 1}: too short for the joins on both sides`);
             }
         });
         return problems;
@@ -214,10 +214,10 @@ class VSWorkflow {
         let name = f => f.replace(/\\/g, '/').split('/').pop().replace(/\.safetensors$/i, '');
         let first = clips.find(c => !c.video);
         return clips.map((c, k) => c.video ? [
-            `Clip ${c.index}${k ? `: ${c.join}${c.fade ? ` ${c.fade} frames` : ''}` : ''}`, `finished video ${c.video}`, `${c.length} frames`,
+            `Clip ${c.index + 1}${k ? `: ${c.join}${c.fade ? ` ${c.fade} frames` : ''}` : ''}`, `finished video ${c.video}`, `${c.length} frames`,
             ...(c.of?.length ? [`made of: ${c.of.join(' | ')}`] : [])
         ].join(', ') : [
-            `Clip ${c.index}${k ? `: ${c.join}${c.fade || c.lock ? ` ${c.fade || c.lock} frames` : ''}` : ''}`,
+            `Clip ${c.index + 1}${k ? `: ${c.join}${c.fade || c.lock ? ` ${c.fade || c.lock} frames` : ''}` : ''}`,
             `${VSWorkflow.clipFrames(clips, k)} frames`, `${c.steps} steps`, `CFG ${c.cfg}`, `${c.sampler} + ${c.scheduler}`, `shift ${shift}`, `seed ${c.seed}`,
             name(c.model), c.loras.map(l => `LoRA ${name(l.name)} ${l.weight}`).join(', ') || 'no LoRA', ...(c.attention ? [`attention ${c.attention}`] : []), ...(c.sparse ? [`sparse attention ${c.sparse}`] : []),
             ...(c.start ? [`starts with ${c.crop ? `a part of the picture (${c.crop.width} × ${c.crop.height} at ${c.crop.x}, ${c.crop.y})` : 'the picture itself'}`] : []), ...(files && c == first ? [`VAE ${name(files.vae)}`] : [])
@@ -375,7 +375,7 @@ class VSWorkflow {
             });
             for (let [li, l] of c.loras.entries()) {
                 let chain = d => JSON.stringify([d.model, d.loras.slice(0, li + 1)]);
-                let used = o.clips.filter(d => d.loras.length > li && chain(d) == chain(c)).map(d => d.index).join(', ');
+                let used = o.clips.filter(d => d.loras.length > li && chain(d) == chain(c)).map(d => d.index + 1).join(', ');
                 key += `|${l.name}:${l.weight}`;
                 let before = node;
                 node = once(key, () => {
@@ -406,7 +406,7 @@ class VSWorkflow {
             let node = add('H3StudioContextKSampler', [-400 + 480 * k, -1500], [430, 1300],
                 [c.text, o.negative, k + 1, c.seconds, o.width, o.height, c.seed, 'fixed', c.steps, c.cfg, c.sampler, c.scheduler, c.lock, ''],
                 [['model', 'MODEL'], ['clip', 'CLIP'], ['vae', 'VAE'], ['audio_vae', 'VAE'], ['context_latent', 'LATENT'], ['first_frame', 'IMAGE'], ['last_frame', 'IMAGE'], ...refs],
-                clipOuts, `Clip ${c.index}`);
+                clipOuts, `Clip ${c.index + 1}`);
             link(models[k], 0, node, 'model');
             link(clipNode, 0, node, 'clip');
             link(vae, 0, node, 'vae');

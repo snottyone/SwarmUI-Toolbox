@@ -295,7 +295,7 @@ Object.assign(VSPanelUI.prototype, {
         this.setClipBody(i, continued && f && f.template != this.RAW && [this.renderClip(f).trim(), this.renderClip(f, false, false).trim()].includes(snap.text) ? this.renderClip(f, true) : snap.text);
         this.markDirty();
         if (problems.length) {
-            this.fail(`MoviePanel, Clip ${i} ${this.shortName(take)}:\n` + problems.join('\n'));
+            this.fail(`MoviePanel, Clip ${i + 1} ${this.shortName(take)}:\n` + problems.join('\n'));
         }
     },
 
@@ -369,7 +369,7 @@ Object.assign(VSPanelUI.prototype, {
             return false; // where it is
         }
         if (gap > 0 && gap < n && this.isContinued(gap, doc)) {
-            this.fail(`MoviePanel: not moved: Clip ${gap - 1} and Clip ${gap} are joined by continue, nothing can go between them. Set that join to cut or crossfade first.`);
+            this.fail(`MoviePanel: not moved: Clip ${gap} and Clip ${gap + 1} are joined by continue, nothing can go between them. Set that join to cut or crossfade first.`);
             return false;
         }
         let selected = clips[this.sel]?.id;
@@ -428,7 +428,7 @@ Object.assign(VSPanelUI.prototype, {
                 return;
             }
             if (after < doc.clips.length - 1 && this.isContinued(after + 1, doc)) {
-                this.fail(`MoviePanel: not inserted: Clip ${after} and Clip ${after + 1} are joined by continue, nothing can go between them. Set that join to cut or crossfade first.`);
+                this.fail(`MoviePanel: not inserted: Clip ${after + 1} and Clip ${after + 2} are joined by continue, nothing can go between them. Set that join to cut or crossfade first.`);
                 return;
             }
             await this.loadTemplates();
@@ -528,22 +528,22 @@ Object.assign(VSPanelUI.prototype, {
         }
         let { join, lock } = this.joinOf(i, doc), from = v.info.from;
         if (v.info.video && join == 'continue') {
-            return `is a finished video and cannot continue Clip ${i - 1}, set the join to cut or crossfade`;
+            return `is a finished video and cannot continue Clip ${i}, set the join to cut or crossfade`;
         }
         if (join != 'continue') {
-            return from ? `was made to continue Clip ${i - 1}, now the join is a ${join}` : null;
+            return from ? `was made to continue Clip ${i}, now the join is a ${join}` : null;
         }
         if (!from) {
-            return `was not made to continue Clip ${i - 1}`;
+            return `was not made to continue Clip ${i}`;
         }
         let before = doc.clips[i - 1], t = this.takesOf(before.id);
         if (from.key != t.key || from.version != t.pick) {
-            return from.key == t.key ? `continues ${this.shortName(from.version)} of Clip ${i - 1}, not ${t.pick ? this.shortName(t.pick) : 'a finished version'}` : 'continues another clip';
+            return from.key == t.key ? `continues ${this.shortName(from.version)} of Clip ${i}, not ${t.pick ? this.shortName(t.pick) : 'a finished version'}` : 'continues another clip';
         }
         if (from.lock != lock) {
             return `was made with ${from.lock} overlapping frames, now it is ${lock}`;
         }
-        return this.outdated(i - 1, doc) ? `Clip ${i - 1} is outdated` : null;
+        return this.outdated(i - 1, doc) ? `Clip ${i} is outdated` : null;
     },
 
     clipState(i, doc) {
@@ -961,11 +961,11 @@ Object.assign(VSPanelUI.prototype, {
             let doc = this.readDoc(), clip = doc.clips[i];
             this.syncTakes(doc);
             if (clip.skipped) {
-                this.fail(`MoviePanel: Clip ${i} is skipped, it is not made.`);
+                this.fail(`MoviePanel: Clip ${i + 1} is skipped, it is not made.`);
                 return;
             }
             if (this.isApproved(clip.id)) {
-                this.fail(`MoviePanel: Clip ${i} is approved, it is not made again. Click "Approved" to take the approval off first.`);
+                this.fail(`MoviePanel: Clip ${i + 1} is approved, it is not made again. Click "Approved" to take the approval off first.`);
                 return;
             }
             if (VSWorkflow.isVideo(clip)) { // nothing to make, so it does not wait and the panel stays open
@@ -979,7 +979,7 @@ Object.assign(VSPanelUI.prototype, {
             if (this.joinOf(i, doc).join == 'continue') {
                 let before = doc.clips[i - 1];
                 if (!this.picked(before.id) && !this.isRunning(before.id) && !this.isWaiting(before.id)) {
-                    this.fail(`MoviePanel: Clip ${i} continues Clip ${i - 1}, and that has no finished version yet. Make Clip ${i - 1} first, or press "Make missing clips".`);
+                    this.fail(`MoviePanel: Clip ${i + 1} continues Clip ${i}, and that has no finished version yet. Make Clip ${i} first, or press "Make missing clips".`);
                     return;
                 }
             }
@@ -999,7 +999,7 @@ Object.assign(VSPanelUI.prototype, {
             let doc = this.readDoc(), i = this.sel, clip = doc.clips[i];
             this.syncTakes(doc);
             if (this.isApproved(clip.id)) {
-                this.fail(`MoviePanel: Clip ${i} is approved, nothing of it is made again. Click "Approved" to take the approval off first.`);
+                this.fail(`MoviePanel: Clip ${i + 1} is approved, nothing of it is made again. Click "Approved" to take the approval off first.`);
                 return;
             }
             this.queue([{ clip: clip.id, take: this.takesOf(clip.id).view, sound: name }]);
@@ -1025,7 +1025,7 @@ Object.assign(VSPanelUI.prototype, {
         else {
             let v = this.picked(clipId), seed = v?.info?.made?.seed;
             if (!v) {
-                this.fail(`MoviePanel: Clip ${i} has no finished version to approve.`);
+                this.fail(`MoviePanel: Clip ${i + 1} has no finished version to approve.`);
                 return;
             }
             on[clipId] = true;
@@ -1080,7 +1080,7 @@ Object.assign(VSPanelUI.prototype, {
                 }
                 let before = clips[i - 1];
                 if (this.joinOf(i, doc).join == 'continue' && !entries.some(e => e.clip == before.id) && !this.picked(before.id) && !this.isRunning(before.id) && !this.isWaiting(before.id)) {
-                    wrong.push(`Clip ${i} continues Clip ${i - 1}, and that is not enabled and has no finished version`);
+                    wrong.push(`Clip ${i + 1} continues Clip ${i}, and that is not enabled and has no finished version`);
                     return;
                 }
                 entries.push({ clip: clip.id, take: this.takesOf(clip.id).view });
@@ -1121,14 +1121,14 @@ Object.assign(VSPanelUI.prototype, {
                     }
                 }
                 else if (picked?.info.video && this.outdated(i, doc)) {
-                    wrong.push(`Clip ${i} ${this.outdated(i, doc)}`); // making something in its place would not be what was asked for
+                    wrong.push(`Clip ${i + 1} ${this.outdated(i, doc)}`); // making something in its place would not be what was asked for
                     return;
                 }
                 else if (picked && !this.outdated(i, doc) && !(this.joinOf(i, doc).join == 'continue' && anew.has(i - 1))) {
                     return;
                 }
                 if (!picked && VSWorkflow.isVideo(clip) && this.joinOf(i, doc).join == 'continue') {
-                    wrong.push(`Clip ${i} has a source video, that cannot continue Clip ${i - 1}: set the join to cut or crossfade`);
+                    wrong.push(`Clip ${i + 1} has a source video, that cannot continue Clip ${i}: set the join to cut or crossfade`);
                     return;
                 }
                 anew.add(i);
@@ -1210,7 +1210,7 @@ Object.assign(VSPanelUI.prototype, {
     dropLine(proj, first = 1) {
         let left = (proj.line || []).slice(first), names = left.map(e => {
             let i = this.readDoc().clips.findIndex(c => c.id == e.clip);
-            return e.film ? 'the film' : `Clip ${i}`;
+            return e.film ? 'the film' : `Clip ${i + 1}`;
         });
         proj.line = [];
         if (left.length) {
@@ -1238,7 +1238,7 @@ Object.assign(VSPanelUI.prototype, {
         // a version that was typed over since: the fields are its [next] now, the version itself is still there
         let snap = this.snapOfTake(i, entry.take, doc);
         if (!snap) {
-            this.fail(`MoviePanel: Clip ${i}: what was waiting is no longer there.`);
+            this.fail(`MoviePanel: Clip ${i + 1}: what was waiting is no longer there.`);
             return false;
         }
         if (VSWorkflow.isVideo(snap.clip)) {
@@ -1248,7 +1248,7 @@ Object.assign(VSPanelUI.prototype, {
         // "New sound only": the picture of that version stays, so its length, its size and what it took over stay too
         let source = entry.sound ? this.version(entry.clip, entry.sound) : null;
         if (entry.sound && !(source?.done && source.kept !== false && source.info && !source.info.video)) {
-            this.fail(`MoviePanel: Clip ${i}: ${this.shortName(entry.sound)} is no longer there, its sound cannot be made anew.`);
+            this.fail(`MoviePanel: Clip ${i + 1}: ${this.shortName(entry.sound)} is no longer there, its sound cannot be made anew.`);
             return false;
         }
         if (source) {
@@ -1258,7 +1258,7 @@ Object.assign(VSPanelUI.prototype, {
         else if (join == 'continue') {
             before = this.picked(doc.clips[i - 1].id);
             if (!before) {
-                this.fail(`MoviePanel: Clip ${i} continues Clip ${i - 1}, and that has no finished version.`);
+                this.fail(`MoviePanel: Clip ${i + 1} continues Clip ${i}, and that has no finished version.`);
                 return false;
             }
             from = { key: this.takesOf(doc.clips[i - 1].id).key, version: before.version, lock };
@@ -1272,7 +1272,7 @@ Object.assign(VSPanelUI.prototype, {
         c.length = VSWorkflow.newFrames(c.seconds, !lock) + lock;
         if (source) {
             if (source.info.width != size.width || source.info.height != size.height) {
-                this.fail(`MoviePanel: ${this.shortName(entry.sound)} of Clip ${i} was made in ${source.info.width} × ${source.info.height}, the project is ${size.width} × ${size.height} now. Its sound cannot be made anew in another size.`);
+                this.fail(`MoviePanel: ${this.shortName(entry.sound)} of Clip ${i + 1} was made in ${source.info.width} × ${source.info.height}, the project is ${size.width} × ${size.height} now. Its sound cannot be made anew in another size.`);
                 return false;
             }
             Object.assign(c, { length: source.info.made.length, join: source.info.made.join, seconds: source.info.made.seconds });
@@ -1281,11 +1281,11 @@ Object.assign(VSPanelUI.prototype, {
         if (before) {
             let b = before.info;
             if (b.width != size.width || b.height != size.height) {
-                this.fail(`MoviePanel: Clip ${i - 1} was made in ${b.width} × ${b.height}, the project is ${size.width} × ${size.height} now. Clip ${i} cannot continue it: redo Clip ${i - 1} first.`);
+                this.fail(`MoviePanel: Clip ${i} was made in ${b.width} × ${b.height}, the project is ${size.width} × ${size.height} now. Clip ${i + 1} cannot continue it: redo Clip ${i} first.`);
                 return false;
             }
             if (b.made.length < lock) {
-                this.fail(`MoviePanel: Clip ${i - 1} is shorter than the ${lock} frames that Clip ${i} takes over.`);
+                this.fail(`MoviePanel: Clip ${i} is shorter than the ${lock} frames that Clip ${i + 1} takes over.`);
                 return false;
             }
         }
@@ -1294,7 +1294,7 @@ Object.assign(VSPanelUI.prototype, {
         let info = { snap, made: c, width: size.width, height: size.height, shift, negative, files, from, ...(source ? { sound_of: entry.sound } : {}) };
         let d = await this.request('VSPanelClipNew', { film: proj.film, clip: t.key, data: JSON.stringify(info) });
         if (proj !== this.proj) {
-            this.fail(`MoviePanel: Clip ${i} was not started, another project was opened.`);
+            this.fail(`MoviePanel: Clip ${i + 1} was not started, another project was opened.`);
             return false;
         }
         (this.versions[t.key] = this.versions[t.key] || []).push({ version: d.version, folder: d.folder, started: false, done: false, info });
@@ -1318,13 +1318,13 @@ Object.assign(VSPanelUI.prototype, {
         let kept = list.map((clip, i) => {
             let v = this.picked(clip.id), why = this.outdated(i, doc);
             if (!v || why) {
-                problems.push(`Clip ${i}: ${v ? why : 'no finished version'}`);
+                problems.push(`Clip ${i + 1}: ${v ? why : 'no finished version'}`);
             }
             return v;
         });
         let sizes = new Set(kept.filter(v => v).map(v => `${v.info.width} × ${v.info.height}`));
         if (sizes.size > 1) {
-            problems.push(`The clips have different sizes: ${kept.map((v, i) => v && `Clip ${i} ${v.info.width} × ${v.info.height}`).filter(x => x).join(', ')}`);
+            problems.push(`The clips have different sizes: ${kept.map((v, i) => v && `Clip ${i + 1} ${v.info.width} × ${v.info.height}`).filter(x => x).join(', ')}`);
         }
         let clips = problems.length ? [] : kept.map((v, i) => Object.assign({}, v.info.made, { index: i }, this.joinOf(i, doc)));
         problems.push(...VSWorkflow.joinProblems(clips));
@@ -1437,7 +1437,7 @@ Object.assign(VSPanelUI.prototype, {
             return proj === this.proj ? this.version(clipId, made.version) : null;
         }
         catch (e) {
-            this.fail(`MoviePanel: Clip ${i}: the video was not taken: ${e.message}`);
+            this.fail(`MoviePanel: Clip ${i + 1}: the video was not taken: ${e.message}`);
             return null;
         }
     },
@@ -1584,7 +1584,7 @@ Object.assign(VSPanelUI.prototype, {
                 }
             }
             if (body && !this.isOwnText(body, source, this.isContinued(from, doc))) {
-                this.fail(`MoviePanel: Clip ${from}'s prompt was changed outside the panel. Its fields were copied, not that text.`);
+                this.fail(`MoviePanel: Clip ${from + 1}'s prompt was changed outside the panel. Its fields were copied, not that text.`);
             }
         }
         let t = this.takesOf(clip.id), old = t.drafts.find(d => d.id == t.view);
@@ -1610,7 +1610,7 @@ Object.assign(VSPanelUI.prototype, {
 
     async deleteDraft(id) {
         let clip = this.readDoc().clips[this.sel], t = this.takesOf(clip.id);
-        if (!confirm(`Throw away this prepared prompt of Clip ${this.sel}?`)) {
+        if (!confirm(`Throw away this prepared prompt of Clip ${this.sel + 1}?`)) {
             return;
         }
         if (t.view == id) {
@@ -1641,7 +1641,7 @@ Object.assign(VSPanelUI.prototype, {
         let i = this.readDoc().clips.findIndex(c => c.id == clipId), t = this.takesOf(clipId);
         // owner 2026-12-24: the prompt in the fields must not go with a stopped run that is deleted
         let what = t.view == v.version ? 'Its prompt and settings stay in the fields as a [next].' : 'Its video, prompt and settings are gone then.';
-        if (!confirm(`Delete ${this.shortName(v.version)} of Clip ${i} for good? ${what}`)) {
+        if (!confirm(`Delete ${this.shortName(v.version)} of Clip ${i + 1} for good? ${what}`)) {
             return;
         }
         try {
@@ -1740,7 +1740,7 @@ Object.assign(VSPanelUI.prototype, {
         let proj = this.proj, doc = this.readDoc(), i = this.sel, clipId = doc.clips[i]?.id, before = doc.clips[i - 1];
         let v = before && this.picked(before.id);
         if (!v) {
-            this.fail(`MoviePanel: Clip ${i - 1} has no finished version with the ✓.`);
+            this.fail(`MoviePanel: Clip ${i} has no finished version with the ✓.`);
             return;
         }
         try {
@@ -1767,7 +1767,7 @@ Object.assign(VSPanelUI.prototype, {
             this.render(true);
         }
         catch (e) {
-            this.fail(`MoviePanel: the last frame of Clip ${i - 1}'s ${this.shortName(v.version)} was not added: ${e.message}`);
+            this.fail(`MoviePanel: the last frame of Clip ${i}'s ${this.shortName(v.version)} was not added: ${e.message}`);
         }
     },
 
@@ -1778,7 +1778,7 @@ Object.assign(VSPanelUI.prototype, {
         let clipId = this.readDoc().clips[i].id, from = v.info?.from;
         let el = document.createElement('div');
         el.className = 'vsp-big';
-        el.innerHTML = `<div class="bh"><span>Clip ${i} · ${this.shortName(v.version)}${v.info?.video ? ` · ${this.esc(v.info.made.video)}` : ''}${from ? ` · begins with the ${from.lock} frames it took over; the join itself is in Play film` : ''}</span><button class="vsp-btn small em" data-use="1">Use</button>`
+        el.innerHTML = `<div class="bh"><span>Clip ${i + 1} · ${this.shortName(v.version)}${v.info?.video ? ` · ${this.esc(v.info.made.video)}` : ''}${from ? ` · begins with the ${from.lock} frames it took over; the join itself is in Play film` : ''}</span><button class="vsp-btn small em" data-use="1">Use</button>`
             + `</div><div class="bm"><video controls></video></div>`;
         let big = this.big = { el, proj: this.proj, clip: clipId, version: v.version, urls: [] };
         let video = el.querySelector('video'), use = el.querySelector('[data-use]');
@@ -1819,7 +1819,7 @@ Object.assign(VSPanelUI.prototype, {
             video.play().catch(() => {}); // the browser wants a click first: the controls are there
         }
         catch (e) {
-            this.fail(`MoviePanel: ${this.shortName(v.version)} of Clip ${i} could not be played: ${e.message}`);
+            this.fail(`MoviePanel: ${this.shortName(v.version)} of Clip ${i + 1} could not be played: ${e.message}`);
         }
     },
 
@@ -1833,11 +1833,11 @@ Object.assign(VSPanelUI.prototype, {
         list.forEach((clip, i) => {
             let v = this.picked(clip.id);
             if (!v) {
-                notes.push(`Clip ${i} has no finished version: left out`);
+                notes.push(`Clip ${i + 1} has no finished version: left out`);
                 return;
             }
             if (this.outdated(i, doc)) {
-                notes.push(`Clip ${i} is outdated`);
+                notes.push(`Clip ${i + 1} is outdated`);
             }
             parts.push({ i, v });
         });
@@ -1873,7 +1873,7 @@ Object.assign(VSPanelUI.prototype, {
         el.className = 'vsp-big';
         el.innerHTML = `<div class="bh"><span>The film from the ticked versions, joined as Make film joins it${sound ? '' : ' · no sound'}${notes.length ? ` · ⚠ ${this.esc(notes.join(' · '))}` : ''}</span></div>`
             + `<div class="bm"><video controls></video><div class="vsp-wait">looking for the film…</div></div>`
-            + `<div class="vsp-film"><span>Go to</span>${parts.map((p, k) => `<button class="vsp-btn small" data-at="${Math.max(0, p.at - (k ? 2 : 0))}" title="${k ? `2 s before Clip ${p.i} comes in` : 'The beginning'}">${k ? '→ ' : ''}Clip ${p.i}</button>`).join('')}</div>`;
+            + `<div class="vsp-film"><span>Go to</span>${parts.map((p, k) => `<button class="vsp-btn small" data-at="${Math.max(0, p.at - (k ? 2 : 0))}" title="${k ? `2 s before Clip ${p.i + 1} comes in` : 'The beginning'}">${k ? '→ ' : ''}Clip ${p.i + 1}</button>`).join('')}</div>`;
         let big = this.big = { el, proj: this.proj, urls: [] };
         let video = el.querySelector('video'), wait = el.querySelector('.vsp-wait');
         el.addEventListener('mousedown', e => e.target.tagName != 'VIDEO' && e.preventDefault());
