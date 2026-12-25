@@ -1163,8 +1163,10 @@ class VSPanelUI {
         return `${name}`.replace(/\.(safetensors|ckpt|pt|bin|gguf)$/i, '').toLowerCase();
     }
 
-    async loadLoras() {
-        if (this.loras) {
+    /** The LoRA list from Swarm. fresh = ask Swarm again: the picker does that on every open, since a list read once
+     *  never showed a LoRA that arrived later (owner 2026-12-25: "lora picker in panel does not pick up new ones"). */
+    async loadLoras(fresh) {
+        if (this.loras && !fresh) {
             return this.loras;
         }
         let d = await this.request('ListModels', { path: '', depth: 20, subtype: 'LoRA', sortBy: 'Name', allowRemote: true, sortReverse: false, dataImages: true });
@@ -1180,7 +1182,7 @@ class VSPanelUI {
     async openLoraPicker(stageIndex) {
         let list;
         try {
-            list = await this.loadLoras();
+            list = await this.loadLoras(true);
         }
         catch (e) {
             this.fail(`MoviePanel: the LoRA list could not be read: ${e.message}`);
