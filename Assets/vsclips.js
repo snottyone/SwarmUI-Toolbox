@@ -424,7 +424,14 @@ Object.assign(VSPanelUI.prototype, {
     },
 
     liveData(data) {
-        let p = data.gen_progress;
+        let p = data.gen_progress, film = this.filmRun;
+        if (p && film && (film.request ? film.request == p.request_id : `${p.metadata || ''}`.includes('"movie_film"'))) {
+            film.request = p.request_id;
+            film.percent = p.overall_percent ?? film.percent;
+            film.now = p.current_percent ?? film.now;
+            film.preview = p.preview || film.preview;
+            this.showFilmState();
+        }
         if (p) {
             let kept = this.keptOf(p.metadata)?.join('/');
             if (kept) {
@@ -457,8 +464,82 @@ Object.assign(VSPanelUI.prototype, {
     /** Make film has finished (owner 2026-12-25: "the panel does not display the finished movie, instead it shoves me into swarm"): a button
      * "Finished film" comes up beside Make film. Nothing opens by itself: the film may be done minutes later, in the middle of typing. */
     filmDone(src, metadata) {
+        this.filmRun = null;
         this.doneFilm = { proj: this.proj, src, metadata };
         this.render(true);
+    },
+
+    /** Make film was sent to Swarm (owner 2026-12-25: "there is no indication that make film is actually doing something"): from now until
+     * the film is saved, the panel's top row says so beside Make film, with how far it is. If Swarm has nothing left and no film came, the
+     * line says that it ended without one; Swarm's own message says why. */
+    filmStarted() {
+        let film = this.filmRun = { proj: this.proj, percent: null, idle: 0 };
+        this.doneFilm = null;
+        let look = async () => {
+            if (this.filmRun !== film) {
+                return;
+            }
+            try {
+                let s = (await this.request('GetCurrentStatus', {})).status;
+                film.idle = s.waiting_gens + s.loading_models + s.waiting_backends + s.live_gens > 0 ? 0 : film.idle + 1;
+            }
+            catch (e) {
+                film.idle++;
+            }
+            if (this.filmRun !== film) {
+                return;
+            }
+            if (film.idle >= 3) {
+                this.filmRun = null;
+                this.filmFailed = { proj: film.proj };
+                this.render();
+                return;
+            }
+            setTimeout(look, 2000);
+        };
+        this.filmFailed = null;
+        this.showFilmState();
+        setTimeout(look, 2000);
+    },
+
+    filmStateText() {
+        let film = this.filmRun?.proj === this.proj && this.filmRun;
+        if (film) {
+            return film.request ? `Film is being joined… ${Math.round((film.percent || 0) * 100)} %` : 'Film: sent to Swarm, waiting for its turn…';
+        }
+        return this.filmFailed?.proj === this.proj ? 'Film: ended without a film - see Swarm\'s message' : '';
+    },
+
+    /** The film's strip under the top row (owner 2026-12-25: "i don't see it happen, unless i close the panel / can you mirror it into the
+     * panel?"): what Swarm's own page shows of the joining - its two bars, its preview if Swarm sends one - and the line of text. Always the
+     * same element, put back after every redraw, so it goes on moving. */
+    showFilmState() {
+        let spot = this.root?.querySelector('[data-filmspot]');
+        if (!spot) {
+            return;
+        }
+        let film = this.filmRun?.proj === this.proj && this.filmRun, text = this.filmStateText();
+        if (!text) {
+            spot.replaceChildren();
+            return;
+        }
+        if (!this.filmEl) {
+            this.filmEl = document.createElement('div');
+            this.filmEl.className = 'vsp-filmrow';
+            this.filmEl.innerHTML = '<div class="line"></div><div class="bars"><div class="all"></div><div class="now"></div></div><img alt="">';
+        }
+        let el = this.filmEl, img = el.querySelector('img');
+        el.querySelector('.line').textContent = text;
+        el.classList.toggle('runs', !!film);
+        el.querySelector('.all').style.width = `${(film?.percent || 0) * 100}%`;
+        el.querySelector('.now').style.width = `${(film?.now || 0) * 100}%`;
+        if (film?.preview && img.getAttribute('src') != film.preview) {
+            img.src = film.preview;
+        }
+        el.classList.toggle('has', !!film?.preview);
+        if (!spot.contains(el)) {
+            spot.replaceChildren(el);
+        }
     },
 
     /** The saved film in Swarm's own full view, over the panel: with Swarm's buttons under it, its Star among them (owner 2026-12-25, about
@@ -922,6 +1003,7 @@ Object.assign(VSPanelUI.prototype, {
         }
         let { width, height } = kept[0].info, shift = kept.find(v => !v.info.video)?.info.shift;
         this.toSwarm(VSWorkflow.keptFilm({ clips, folders: kept.map(v => v.folder), files, sound: !this.proj.noSound }), clips, { width, height, shift, files, keep: true });
+        this.filmStarted();
         return true;
     },
 
@@ -939,7 +1021,7 @@ Object.assign(VSPanelUI.prototype, {
             Object.assign(input, {
                 images: 1, comfyworkflowraw: JSON.stringify(workflow), noloadmodels: true, seed: shown.seed, width, height,
                 prompt: clips.map(c => c.text).filter(x => x).join('\n\n'), ...(shown.model ? { model: shown.model.replace(/\\/g, '/').replace(/\.safetensors$/i, '') } : {}),
-                extra_metadata: { film_clips: VSWorkflow.filmInfo(clips, shift, files), ...(kept ? { movie_clip: kept } : {}) }, ...(keep ? {} : { donotsave: true })
+                extra_metadata: { film_clips: VSWorkflow.filmInfo(clips, shift, files), ...(kept ? { movie_clip: kept } : {}), ...(keep && !kept ? { movie_film: '1' } : {}) }, ...(keep ? {} : { donotsave: true })
             });
         });
     },

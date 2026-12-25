@@ -5,6 +5,13 @@
 #vsp .vsp-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--background-panel, #202020); border-bottom: 1px solid var(--light-border, #3f3f46); flex-wrap: wrap; }
 #vsp .vsp-title { font-weight: 700; font-size: 16px; margin-right: 6px; }
 #vsp .vsp-sep { width: 1px; align-self: stretch; background: var(--light-border, #3f3f46); margin: 0 4px; }
+#vsp .vsp-filmrow { padding: 6px 12px 8px; background: #2a2410; border-bottom: 1px solid var(--light-border, #3f3f46); }
+#vsp .vsp-filmrow .line { color: #ffb000; font-weight: 600; margin-bottom: 4px; }
+#vsp .vsp-filmrow .bars { display: none; background: #111; }
+#vsp .vsp-filmrow.runs .bars { display: block; }
+#vsp .vsp-filmrow .bars div { height: 6px; width: 0; background: var(--emphasis, #7855e1); } #vsp .vsp-filmrow .bars .now { height: 3px; background: #7fc8ff; }
+#vsp .vsp-filmrow img { display: none; max-height: 220px; max-width: 100%; margin-top: 6px; border-radius: 4px; background: #111; }
+#vsp .vsp-filmrow.has img { display: block; }
 #vsp .vsp-soft { color: var(--text-soft, #aaa); font-size: 13px; }
 #vsp .vsp-dirty { color: #e0b060; }
 #vsp .vsp-spacer { flex: 1; }
