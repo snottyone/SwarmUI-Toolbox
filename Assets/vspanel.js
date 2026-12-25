@@ -1022,6 +1022,12 @@ class VSPanelUI {
                 // owner 2026-12-22: "Yes, Euler / Beta" - as the model: the clip before it, else Euler / Beta
                 stage.sampler = prev?.sampler || 'euler';
                 stage.scheduler = prev?.scheduler || 'beta';
+                if (!prev) {
+                    // the first clip of a project, added through VideoStages' own button, came with VideoStages' 8 steps
+                    // (owner 2026-12-25: "the defaults are wrong / new gives me 8 steps") - 16 and CFG 1, as without VideoStages
+                    stage.steps = 16;
+                    stage.cfgScale = 1;
+                }
             }
             if (prev && !this.proj.perClip) {
                 (clip.stages || []).forEach((stage, si) => this.copyShared(doc.clips[index - 1].stages[si], stage));
