@@ -847,6 +847,7 @@ Object.assign(VSPanelUI.prototype, {
     },
 
     queue(entries) {
+        this.keepState();
         this.proj.line = [...(this.proj.line || []), ...entries];
         this.saveProj();
         this.render(true); // a film too: it is played here when it is finished (filmDone)

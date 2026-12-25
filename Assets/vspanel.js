@@ -31,6 +31,7 @@ class VSPanelUI {
         this.fillTries = {};
         this.learning = null;
         this.filling = null;
+        this.UNSAVED = 'Unsaved project'; // as VSPanel.Unsaved: the name a never-saved project's kept states go by
         // what "Same for all clips" keeps alike; own = has an on/off switch of its own (key + 'Enabled')
         this.SHARED = [
             { key: 'model', text: v => this.baseName(v).replace(/\.safetensors$/i, '') || 'no model' },
@@ -1786,8 +1787,56 @@ class VSPanelUI {
         let i = f.info;
         let about = i.error ? `<span class="vsp-pbad">${this.esc(i.error)}</span>`
             : `${i.note ? `<span class="pnote">${this.esc(i.note)}</span>` : ''}<span>${this.esc(this.projectLine(i))}</span><span class="vsp-soft ptext">${this.esc(i.text)}</span>`;
+        // an earlier state shows when and why it was kept instead of its long file name
+        let title = f.when ? `${f.when} · ${f.why == 'saved' ? 'the file before a Save wrote over it' : 'the state before a Make'}` : f.name;
+        let more = f.earlier ? `<button class="vsp-btn small" data-earlier="${this.esc(f.name)}" title="The states this project had before: the file before each Save, and the state before each Make">Earlier saves (${f.earlier})</button>` : '';
         return `<div class="prow" data-n="${this.esc(f.name)}"><div class="ppic" data-pic="${this.esc(i.picture ? this.localPath(i.picture) : '')}">${i.picture ? '…' : 'no picture'}</div>`
-            + `<div class="pinfo"><span class="pname">${this.esc(f.name)}</span><span class="vsp-soft">${this.esc(f.modified)}</span>${about}</div></div>`;
+            + `<div class="pinfo"><span class="pname">${this.esc(title)}</span>${f.when ? '' : `<span class="vsp-soft">${this.esc(f.modified)}</span>`}${about}${more ? `<span>${more}</span>` : ''}</div></div>`;
+    }
+
+    /** The earlier states of one project (owner 2026-12-25: "save versioning...?"), newest first. Picking one opens it as the project's present,
+     * unsaved state. */
+    async earlierList(name, limit = 50) {
+        let list;
+        try {
+            list = await this.request('VSPanelEarlier', { name, limit });
+        }
+        catch (e) {
+            this.fail(e.message);
+            return;
+        }
+        let rest = list.total - list.files.length;
+        let pop = this.popup(`<span style="font-weight:600">Earlier saves of ${this.esc(name)}</span><span class="vsp-soft">${this.esc(list.folder)} · opens as unsaved changes, the project file stays until you press Save</span>`,
+            `<div class="prows">${list.files.map(f => this.projectRow(f)).join('') || '<span class="vsp-soft">none kept</span>'}`
+            + (rest > 0 ? `<div><button class="vsp-btn" data-all="1">Show the ${rest} older ones too</button></div>` : '') + `</div>`);
+        this.fillProjectPics(pop);
+        pop.querySelector('.prows').addEventListener('click', async e => {
+            let row = e.target.closest('[data-n]');
+            if (e.target.closest('[data-all]')) {
+                this.earlierList(name, 0);
+            }
+            else if (row) {
+                pop.remove();
+                await this.openProject(name == this.UNSAVED ? '' : name, row.dataset.n);
+            }
+        });
+    }
+
+    /** Before clips are made: the state as it is now goes to the History folder (owner 2026-12-25: "autosave also a thing i had in mind, but not
+     * without versioning"). The project file is not touched. A failure is said; the Make goes on. */
+    keepState() {
+        let data, problems = this.saveProblems;
+        try {
+            data = JSON.stringify(this.projectFile(), null, 1);
+        }
+        catch (e) {
+            this.fail(`MoviePanel: the state before this Make was not kept: ${e.message}`);
+            return;
+        }
+        finally {
+            this.saveProblems = problems;
+        }
+        this.request('VSPanelKeep', { name: this.proj.name || '', data }).catch(e => this.fail(e.message));
     }
 
     /** The rows' pictures, four at a time, until the list is closed. */
@@ -1825,12 +1874,18 @@ class VSPanelUI {
             this.fail(e.message);
             return;
         }
+        // a project that was never saved has no row here: its kept states get a button of their own
+        let unsaved = list.unsaved && !list.files.some(f => f.name.toLowerCase() == `${this.UNSAVED}.h3.json`.toLowerCase())
+            ? `<div><button class="vsp-btn small" data-earlier="${this.UNSAVED}" title="States kept before a Make while the project had no file yet">Earlier states of projects that were never saved (${list.unsaved})</button></div>` : '';
         let pop = this.popup(`<span style="font-weight:600">Open a project</span><span class="vsp-soft">${this.esc(list.folder)}</span>`,
-            `<div class="prows">${list.files.map(f => this.projectRow(f)).join('') || '<span class="vsp-soft">no project files</span>'}</div>`);
+            `<div class="prows">${unsaved}${list.files.map(f => this.projectRow(f)).join('') || '<span class="vsp-soft">no project files</span>'}</div>`);
         this.fillProjectPics(pop);
         pop.querySelector('.prows').addEventListener('click', async e => {
-            let row = e.target.closest('[data-n]');
-            if (row) {
+            let row = e.target.closest('[data-n]'), earlier = e.target.closest('[data-earlier]');
+            if (earlier) {
+                this.earlierList(earlier.dataset.earlier);
+            }
+            else if (row) {
                 pop.remove();
                 await this.openProject(row.dataset.n);
             }
@@ -2120,16 +2175,18 @@ class VSPanelUI {
         })();
     }
 
-    async openProject(name) {
+    /** earlier = the name of one of the project's earlier states in the History folder: that state is opened as the project's present, unsaved
+     * state; the project file itself stays as it is until Save. */
+    async openProject(name, earlier = null) {
         if (!await this.okToLeave()) {
             return;
         }
         let file;
         try {
             await this.loadTemplates();
-            let d = await this.request('VSPanelOpen', { name });
+            let d = await this.request('VSPanelOpen', earlier ? { name: earlier, earlier: true } : { name });
             file = JSON.parse(d.data);
-            name = d.name;
+            name = earlier ? name : d.name;
         }
         catch (e) {
             this.fail(e.message);
@@ -2212,6 +2269,9 @@ class VSPanelUI {
             if (!file.videostages) {
                 doc.clips.forEach((clip, i) => this.writeClip(i));
                 this.proj.dirty = false;
+            }
+            if (earlier) {
+                this.proj.dirty = true; // not what the project file holds
             }
             this.saveProj();
         }
