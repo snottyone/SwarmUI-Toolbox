@@ -46,6 +46,7 @@ def make_video(clips, vae, audio_vae, crf, seen=None, with_sound=True):
     """The mp4 of these clips as bytes. seen(i, images) gets every clip's frames. with_sound off = no sound track in the file."""
     places, total = timeline.plan(clips)
     sound = film_sound(clips, places, total, audio_vae) if with_sound else None
+    progress = comfy.utils.ProgressBar(total)
 
     def load(i):
         if "file" in clips[i]:
@@ -57,9 +58,10 @@ def make_video(clips, vae, audio_vae, crf, seen=None, with_sound=True):
             raise ValueError(f"Toolbox H3: clip {i + 1} came out with {images.shape[0]} frames instead of {clips[i]['frames']}")
         if seen:
             seen(i, images)
+        # SwarmUI gives the result's tile the shape of the last picture it showed there. A join has no sampler, so without this picture
+        # the film kept the shape of the model's thumbnail (owner 2026-12-25: "why do the previews not match in size", "this is YOUR doing").
+        progress.update_absolute(progress.current, total, film.preview(images))
         return images
-
-    progress = comfy.utils.ProgressBar(total)
 
     def step():
         comfy.model_management.throw_exception_if_processing_interrupted()

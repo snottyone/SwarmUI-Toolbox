@@ -5,7 +5,15 @@ import io
 import av
 import torch
 
+from PIL import Image
+
 from . import timeline
+
+
+def preview(images):
+    """The first of these frames as ComfyUI's preview picture: (format, picture, longest side)."""
+    array = (images[0, ..., :3].clamp(0, 1) * 255).round().to(torch.uint8).cpu().numpy()
+    return ("JPEG", Image.fromarray(array), 512)
 
 
 def encode(pieces, sound, crf, step=lambda: None):
