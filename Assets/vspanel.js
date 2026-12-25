@@ -3330,7 +3330,7 @@ class VSPanelUI {
             doc = this.readDoc();
         }
         catch (e) {
-            this.root.innerHTML = `<div class="vsp-head"><span class="vsp-title">MoviePanel</span><span class="vsp-warn">VideoStages' data could not be read: ${this.esc(e.message)}</span><span class="vsp-spacer"></span><button class="vsp-btn" data-close="1">Close (Esc)</button></div>`;
+            this.page.innerHTML = `<div class="vsp-head"><span class="vsp-title">MoviePanel</span><span class="vsp-warn">VideoStages' data could not be read: ${this.esc(e.message)}</span><span class="vsp-spacer"></span><button class="vsp-btn" data-close="1">Close (Esc)</button></div>`;
             this.wire();
             return;
         }
@@ -3350,7 +3350,7 @@ class VSPanelUI {
         let next = this.nextTemplate || (doc.clips.length ? 'next_clip' : 'first_clip');
         let clips = doc.clips.map((c, i) => (i ? this.joinRow(doc.clips[i - 1], i - 1) : '') + this.clipCard(c, i, doc)).join('');
         let left = this.cols.left || 330, mid = this.cols.mid || 640;
-        this.root.innerHTML = `<div class="vsp-head"><span class="vsp-title">MoviePanel</span>`
+        this.page.innerHTML = `<div class="vsp-head"><span class="vsp-title">MoviePanel</span>`
             + (toggle ? `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>` : '')
             + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button><button class="vsp-btn" data-act="workflow" title="Saves the project as a ComfyUI workflow with locked joins (node pack ComfyUI-H3-TimelineLongVideos) into the Comfy tab's Workflows bar">Save as Comfy workflow</button>`
             + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
@@ -3367,10 +3367,7 @@ class VSPanelUI {
         if (this.big && this.big.proj !== this.proj) {
             this.closeBig(); // another project was opened
         }
-        if (this.big) {
-            this.root.appendChild(this.big.el); // the same element: zoom and position stay
-            this.big.mark?.();
-        }
+        this.big?.mark?.();
         this.showLive();
         this.wire();
         this.markFields(doc);
@@ -3469,12 +3466,13 @@ class VSPanelUI {
     }
 
     /** The viewer is a lightbox over the whole panel (owner 2026-12-25: "REALLY tedious to go through on the right, especially since they only
-     * close on clicking a tiny X that is in the wilderlands / lightbox instead"): Esc, the Close button or a click beside the picture or video
-     * closes it. A video is shown in its own pixels, never made bigger or smaller ("only ... if it is in original res, not resized up OR
+     * close on clicking a tiny X that is in the wilderlands / lightbox instead"; "it srill has a fucking close button - THAT WAS THE ORIGINAL
+     * COMPLAINT"): there is no close button. A click closes it: anywhere on a picture or beside it, and beside a video (a click on the video
+     * is the player's own); Esc too. A video is shown in its own pixels, never made bigger or smaller ("only ... if it is in original res, not resized up OR
      * down"); one that is bigger than the window is scrolled. */
     lightbox(el) {
         el.addEventListener('click', e => {
-            if (e.target.closest('[data-x]') || e.target.matches('.vsp-big, .bm, .bv')) {
+            if (e.target.matches('.vsp-big, .bm, .bv, .bh, .bh span, .vsp-film, .vsp-film span') || e.target.matches('.bv img') && !this.big?.dragged) {
                 this.closeBig();
             }
         });
@@ -3484,6 +3482,16 @@ class VSPanelUI {
             window.addEventListener('resize', () => this.big?.el === el && size()); // the browser's zoom changes its pixel size
         });
         this.root.appendChild(el);
+        // the whole screen (owner: "fullscreen ... that was a description of what it does"); leaving full screen (Esc) closes it
+        el.addEventListener('fullscreenchange', () => {
+            if (document.fullscreenElement === el) {
+                el.wasFull = true;
+            }
+            else if (el.wasFull && this.big?.el === el) {
+                this.closeBig();
+            }
+        });
+        el.requestFullscreen?.().catch(() => {}); // refused: it fills the window instead
     }
 
     /** The picture to the left (-1) or right (1) of the one in the lightbox, among the pictures it was clicked in. */
@@ -3504,10 +3512,10 @@ class VSPanelUI {
         let el = document.createElement('div');
         el.className = 'vsp-big';
         let many = list && list.length > 1;
-        el.innerHTML = `<div class="bh"><span></span>${many ? '<button class="vsp-btn" data-step="-1" title="The picture before (left arrow key)">‹</button><button class="vsp-btn" data-step="1" title="The next picture (right arrow key)">›</button>' : ''}<button class="vsp-btn" data-x="1">Close (Esc)</button></div><div class="bv"><img alt="" draggable="false"></div>`;
+el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         let view = el.querySelector('.bv'), img = el.querySelector('img');
         let big = this.big = { el, proj: this.proj, list: many ? list : null, at };
-        el.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => this.stepBig(parseInt(b.dataset.step))));
+
         let scale = 0, x = 0, y = 0; // scale 0 = not zoomed: fitted into the view
         let fit = () => Math.min(view.clientWidth / img.naturalWidth, view.clientHeight / img.naturalHeight);
         let place = () => {
@@ -3539,8 +3547,10 @@ class VSPanelUI {
             if (e.button != 0 || e.target != img) {
                 return;
             }
-            let fromX = e.clientX - x, fromY = e.clientY - y;
+            let fromX = e.clientX - x, fromY = e.clientY - y, downX = e.clientX, downY = e.clientY;
+            big.dragged = false; // a click on the picture closes it, a drag only moves it
             let move = ev => {
+                big.dragged = big.dragged || Math.abs(ev.clientX - downX) + Math.abs(ev.clientY - downY) > 4;
                 x = ev.clientX - fromX;
                 y = ev.clientY - fromY;
                 place();
@@ -3557,7 +3567,6 @@ class VSPanelUI {
         big.show = (source, title, index) => {
             scale = x = y = 0;
             big.at = index;
-            el.querySelector('.bh span').textContent = many ? `${title}  ·  ${index + 1} of ${list.length}` : title;
             img.src = source;
         };
         big.show(src, name, at);
@@ -3567,8 +3576,12 @@ class VSPanelUI {
     closeBig() {
         this.big?.el.querySelectorAll('video').forEach(v => v.pause());
         this.big?.urls?.forEach(u => URL.revokeObjectURL(u));
-        this.big?.el.remove();
+        let el = this.big?.el;
         this.big = null;
+        if (el && document.fullscreenElement === el) {
+            document.exitFullscreen().catch(() => {});
+        }
+        el?.remove();
     }
 
     startDrag(e, grip) {
@@ -4183,6 +4196,10 @@ class VSPanelUI {
         this.root = document.createElement('div');
         this.root.id = 'vsp';
         document.body.appendChild(this.root);
+        // what render() rewrites; the lightbox lies beside it, so a redraw does not take it out of the page (that would end full screen)
+        this.page = document.createElement('div');
+        this.page.className = 'vsp-page';
+        this.root.appendChild(this.page);
         // Leaving a changed field redraws the panel. During a mouse press that swapped the pressed button for a new one and the
         // click was lost (owner: "i often have to click generate twice") - so no redraw between mouse down and up.
         this.root.addEventListener('mousedown', () => this.pressed = true, true);

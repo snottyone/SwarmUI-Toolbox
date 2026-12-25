@@ -468,7 +468,7 @@ Object.assign(VSPanelUI.prototype, {
         this.closeBig();
         let el = document.createElement('div');
         el.className = 'vsp-big';
-        el.innerHTML = `<div class="bh"><span>The finished film, as Swarm saved it: ${this.esc(decodeURIComponent(src.split('/').pop()))}</span><button class="vsp-btn" data-x="1">Close (Esc)</button></div><div class="bm"><video controls></video></div>`;
+        el.innerHTML = `<div class="bh"><span>The finished film, as Swarm saved it: ${this.esc(decodeURIComponent(src.split('/').pop()))}</span></div><div class="bm"><video controls></video></div>`;
         this.big = { el, proj: this.proj, urls: [] };
         el.addEventListener('mousedown', e => e.target.tagName != 'VIDEO' && e.preventDefault());
         this.lightbox(el);
@@ -1276,7 +1276,7 @@ Object.assign(VSPanelUI.prototype, {
         let el = document.createElement('div');
         el.className = 'vsp-big';
         el.innerHTML = `<div class="bh"><span>Clip ${i} · ${this.shortName(v.version)}${v.info?.video ? ` · ${this.esc(v.info.made.video)}` : ''}${from ? ` · begins with the ${from.lock} frames it took over; the join itself is in Play film` : ''}</span><button class="vsp-btn small em" data-use="1">Use</button>`
-            + `<button class="vsp-btn" data-x="1">Close (Esc)</button></div><div class="bm"><video controls></video></div>`;
+            + `</div><div class="bm"><video controls></video></div>`;
         let big = this.big = { el, proj: this.proj, clip: clipId, version: v.version, urls: [] };
         let video = el.querySelector('video'), use = el.querySelector('[data-use]');
         big.mark = () => {
@@ -1368,7 +1368,7 @@ Object.assign(VSPanelUI.prototype, {
         });
         let el = document.createElement('div');
         el.className = 'vsp-big';
-        el.innerHTML = `<div class="bh"><span>The film from the ticked versions, joined as Make film joins it${sound ? '' : ' · no sound'}${notes.length ? ` · ⚠ ${this.esc(notes.join(' · '))}` : ''}</span><button class="vsp-btn" data-x="1">Close (Esc)</button></div>`
+        el.innerHTML = `<div class="bh"><span>The film from the ticked versions, joined as Make film joins it${sound ? '' : ' · no sound'}${notes.length ? ` · ⚠ ${this.esc(notes.join(' · '))}` : ''}</span></div>`
             + `<div class="bm"><video controls></video><div class="vsp-wait">looking for the film…</div></div>`
             + `<div class="vsp-film"><span>Go to</span>${parts.map((p, k) => `<button class="vsp-btn small" data-at="${Math.max(0, p.at - (k ? 2 : 0))}" title="${k ? `2 s before Clip ${p.i} comes in` : 'The beginning'}">${k ? '→ ' : ''}Clip ${p.i}</button>`).join('')}</div>`;
         let big = this.big = { el, proj: this.proj, urls: [] };
