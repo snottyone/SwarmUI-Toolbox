@@ -460,24 +460,21 @@ Object.assign(VSPanelUI.prototype, {
     },
 
     /** The saved film in Swarm's own full view, over the panel: with Swarm's buttons under it, its Star among them (owner 2026-12-25, about
-     * my own viewer without them: "the buttons would have been good", "starring in panel very much wanted"). Swarm's star moves the file
-     * into its Starred folder and back, so the film is looked for in both places. */
+     * my own viewer without them: "the buttons would have been good", "starring in panel very much wanted"). Swarm's star COPIES the file
+     * into its Starred folder (owner: "it most emphatically does not" move it, "it COPIES"); the film stays where it was saved. Whether it
+     * is starred = whether that copy is there. */
     async showDoneFilm() {
         let done = this.doneFilm?.proj === this.proj && this.doneFilm;
         if (!done) {
             return;
         }
-        let m = done.src.match(/^(.*?View\/[^\/]+\/)(Starred\/)?(.*)$/), there = async url => (await fetch(url, { method: 'HEAD' })).ok;
-        let other = m ? (m[2] ? m[1] + m[3] : `${m[1]}Starred/${m[3]}`) : null;
+        let m = done.src.match(/^(.*?View\/[^\/]+\/)(.*)$/), there = async url => (await fetch(url, { method: 'HEAD' })).ok;
         try {
             if (!await there(done.src)) {
-                if (!other || !await there(other)) {
-                    throw new Error(`${decodeURIComponent(done.src)} is not there any more, and not in Swarm's Starred folder either`);
-                }
-                done.src = other;
+                throw new Error(`${decodeURIComponent(done.src)} is not there any more`);
             }
             let meta = JSON.parse(done.metadata || '{}');
-            meta.is_starred = /View\/[^\/]+\/Starred\//.test(done.src);
+            meta.is_starred = !!m && await there(`${m[1]}Starred/${m[2]}`);
             this.closeBig();
             imageFullView.showImage(done.src, JSON.stringify(meta));
         }
