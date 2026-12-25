@@ -4156,7 +4156,10 @@ class VSPanelUI {
             }
         }, true);
         this.root.addEventListener('click', e => this.onClick(e));
-        this.root.addEventListener('input', e => e.target.dataset?.raw && this.growPrompt());
+        this.root.addEventListener('input', e => {
+            e.target.dataset?.raw && this.growPrompt();
+            this.nextWhileTyping(e.target);
+        });
         // capture: a real pick in a select reaches it as a NON-bubbling 'change' sent by a page script (isTrusted false) -
         // a bubbling listener never heard it (owner: "change does not update the section")
         this.root.addEventListener('change', e => {

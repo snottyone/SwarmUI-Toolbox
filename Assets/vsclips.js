@@ -215,6 +215,32 @@ Object.assign(VSPanelUI.prototype, {
         }
     },
 
+    /** Owner 2026-12-25: "IT SHOULD NOT MAKE A NEXT ON CLICKING ENABLED". A change is only stored when its field is left, so the [next] of a
+     * changed version came up at the first click after typing, whatever was clicked. Now it is made at the first key in a field of the clip
+     * while a version is shown, and only the row of versions is drawn again (a full redraw would take the cursor). */
+    nextWhileTyping(field) {
+        if (!this.keepReady || !field.closest?.('.vsp-own') || field.closest('.vsp-pop') || field.dataset?.seed) {
+            return;
+        }
+        let doc = this.readDoc(), i = this.sel, clip = doc.clips[i];
+        let t = clip && this.takesOf(clip.id);
+        if (!t || !this.isVersion(t.view) || !this.versionsOf(clip.id)) {
+            return;
+        }
+        this.seedStays(clip.id, this.version(clip.id, t.view));
+        let id = this.newKey('n');
+        t.drafts.push({ id, snap: null });
+        t.view = id;
+        this.markDirty();
+        let made = document.createElement('div');
+        made.innerHTML = this.takesRow(clip, i, doc);
+        let old = this.root.querySelector('.vsp-takes'), row = made.querySelector('.vsp-takes');
+        if (old && row) {
+            old.replaceWith(row);
+            row.querySelectorAll('img[data-pic]').forEach(img => this.image(img.dataset.pic).then(src => img.src = src, e => img.alt = e.message));
+        }
+    },
+
     /** Shows a take of a clip in the fields. What was there stays: a version is kept anyway, a draft is put aside in the row. */
     async showTake(clipId, take) {
         await (this.showing = (this.showing || Promise.resolve()).then(() => this.showTakeNow(clipId, take)).catch(e => this.fail(`MoviePanel: ${e.message}`)));
