@@ -3609,9 +3609,6 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
             this.close();
             return;
         }
-        if (this.locked && t.closest('.vsp-own') && !t.matches('img')) {
-            return; // the running version: ✎ is the way to change something
-        }
         let hit = (name, fn) => {
             let x = t.closest(`[data-${name}]`);
             if (x) {

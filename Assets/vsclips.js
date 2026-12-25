@@ -403,7 +403,7 @@ Object.assign(VSPanelUI.prototype, {
             + (why ? `<div class="vsp-warn">⚠ ${this.shortName(t.pick)} ${film.video ? '' : 'is outdated: '}${this.esc(why)}.</div>` : '')
             + (film?.video ? `<div class="vsp-hint">${this.shortName(t.pick)} ✓ ${this.esc(this.videoLine(film, doc))}</div>` : '')
             + `<div class="vsp-takeact"><button class="vsp-btn em" data-redo="${i}">${VSWorkflow.isVideo(clip) ? 'Use this video' : versions.some(v => v.done) ? 'Redo this clip' : 'Make this clip'}</button>${VSWorkflow.isVideo(clip) ? '' : this.seedHtml(clip.id) + this.approveHtml(clip)}`
-            + (pencil ? `<button class="vsp-btn" data-pencil="1" title="Prepare the next prompt while this one is running">✎</button><span class="vsp-soft">${this.shortName(run.version)} is running, its fields are locked</span>` : '')
+            + (pencil ? `<button class="vsp-btn" data-pencil="1" title="Prepare the next prompt while this one is running">✎</button><span class="vsp-soft">${this.shortName(run.version)} is running; a change here becomes a [next] and does not touch it</span>` : '')
             + (run && !pencil && !this.isVersion(t.view) ? `<span class="vsp-amber">✎ next prompt, ${this.shortName(run.version)} is running</span>` : '') + `</div>`
             + (run && (t.view == run.version || !this.isVersion(t.view)) ? '<div data-livespot="1"></div>' : '');
     },
@@ -525,19 +525,13 @@ Object.assign(VSPanelUI.prototype, {
             + (info.width != size.width || info.height != size.height ? `. The project is ${size.width} × ${size.height}: set it to the video's size, else the clips do not go together` : '');
     },
 
-    /** Locks the fields of the running version, amber frame around a [next] that is written meanwhile. */
+    /** Amber frame around a [next] that is written while its clip is running. The fields of the running version are not locked any more
+     * (owner 2026-12-25: "locking down the settings during a run backfires now - i can't change the pic and queue another run with
+     * unchanged prompt"): the run has its whole workflow already, and a change in a shown version becomes a [next] like everywhere. */
     markFields(doc) {
         let clip = doc.clips[this.sel], run = clip && this.isRunning(clip.id) ? this.proj.run : null;
         let view = clip && this.takesOf(clip.id).view;
-        this.locked = !!run && view == run.version;
-        this.root.querySelectorAll('.vsp-own').forEach(box => {
-            box.classList.toggle('locked', this.locked);
-            box.classList.toggle('amber', !!run && !this.isVersion(view));
-            if (this.locked) {
-                box.querySelectorAll('input, select, button').forEach(x => x.disabled = true);
-                box.querySelectorAll('textarea').forEach(x => x.readOnly = true); // its text can still be copied
-            }
-        });
+        this.root.querySelectorAll('.vsp-own').forEach(box => box.classList.toggle('amber', !!run && !this.isVersion(view)));
     },
 
     // ---------- making ----------
