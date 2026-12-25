@@ -443,7 +443,7 @@ Object.assign(VSPanelUI.prototype, {
             }
         }
         else if (typeof data.image == 'string' && !data.image.startsWith('data:') && `${data.metadata || ''}`.includes('"film_clips"') && !`${data.metadata}`.includes('"movie_clip"')) {
-            this.filmDone(data.image);
+            this.filmDone(data.image, data.metadata);
         }
         else if (data.image && this.live && this.live.request == data.request_id) {
             this.live.el.remove();
@@ -454,27 +454,36 @@ Object.assign(VSPanelUI.prototype, {
 
     /** Make film has finished (owner 2026-12-25: "the panel does not display the finished movie, instead it shoves me into swarm"): a button
      * "Finished film" comes up beside Make film. Nothing opens by itself: the film may be done minutes later, in the middle of typing. */
-    filmDone(src) {
-        this.doneFilm = { proj: this.proj, src };
+    filmDone(src, metadata) {
+        this.doneFilm = { proj: this.proj, src, metadata };
         this.render(true);
     },
 
-    /** The saved file itself, in the lightbox. */
-    showDoneFilm() {
-        let src = this.doneFilm?.proj === this.proj && this.doneFilm.src;
-        if (!src) {
+    /** The saved film in Swarm's own full view, over the panel: with Swarm's buttons under it, its Star among them (owner 2026-12-25, about
+     * my own viewer without them: "the buttons would have been good", "starring in panel very much wanted"). Swarm's star moves the file
+     * into its Starred folder and back, so the film is looked for in both places. */
+    async showDoneFilm() {
+        let done = this.doneFilm?.proj === this.proj && this.doneFilm;
+        if (!done) {
             return;
         }
-        this.closeBig();
-        let el = document.createElement('div');
-        el.className = 'vsp-big';
-        el.innerHTML = `<div class="bh"><span>The finished film, as Swarm saved it: ${this.esc(decodeURIComponent(src.split('/').pop()))}</span></div><div class="bm"><video controls></video></div>`;
-        this.big = { el, proj: this.proj, urls: [] };
-        el.addEventListener('mousedown', e => e.target.tagName != 'VIDEO' && e.preventDefault());
-        this.lightbox(el);
-        let video = el.querySelector('video');
-        video.src = src;
-        video.play().catch(() => {}); // the browser wants a click first: the controls are there
+        let m = done.src.match(/^(.*?View\/[^\/]+\/)(Starred\/)?(.*)$/), there = async url => (await fetch(url, { method: 'HEAD' })).ok;
+        let other = m ? (m[2] ? m[1] + m[3] : `${m[1]}Starred/${m[3]}`) : null;
+        try {
+            if (!await there(done.src)) {
+                if (!other || !await there(other)) {
+                    throw new Error(`${decodeURIComponent(done.src)} is not there any more, and not in Swarm's Starred folder either`);
+                }
+                done.src = other;
+            }
+            let meta = JSON.parse(done.metadata || '{}');
+            meta.is_starred = /View\/[^\/]+\/Starred\//.test(done.src);
+            this.closeBig();
+            imageFullView.showImage(done.src, JSON.stringify(meta));
+        }
+        catch (e) {
+            this.fail(`MoviePanel: the finished film could not be shown: ${e.message}`);
+        }
     },
 
     liveBox() {
