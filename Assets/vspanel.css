@@ -12,7 +12,7 @@ body:has(#vsp.show) #center_toast { z-index: 1060; }
 #vsp .vsp-filmrow .line { color: #ffb000; font-weight: 600; margin-bottom: 4px; }
 #vsp .vsp-filmrow .bars { display: none; background: #111; }
 #vsp .vsp-filmrow.runs .bars { display: block; }
-#vsp .vsp-filmrow .bars div { height: 6px; width: 0; background: var(--emphasis, #7855e1); } #vsp .vsp-filmrow .bars .now { height: 3px; background: #7fc8ff; }
+#vsp .vsp-filmrow .bars div { height: 6px; width: 0; background: var(--emphasis, #7855e1); }
 #vsp .vsp-filmrow img { display: none; max-height: 220px; max-width: 100%; margin-top: 6px; border-radius: 4px; background: #111; }
 #vsp .vsp-filmrow.has img { display: block; }
 #vsp .vsp-soft { color: var(--text-soft, #aaa); font-size: 13px; }

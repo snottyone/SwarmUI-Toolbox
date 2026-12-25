@@ -628,7 +628,6 @@ Object.assign(VSPanelUI.prototype, {
         let p = data.gen_progress, film = this.filmRun;
         if (p && film && (film.request ? film.request == p.request_id : `${p.metadata || ''}`.includes('"movie_film"'))) {
             film.request = p.request_id;
-            film.percent = p.overall_percent ?? film.percent;
             film.now = p.current_percent ?? film.now;
             film.preview = p.preview || film.preview;
             this.showFilmState();
@@ -674,7 +673,7 @@ Object.assign(VSPanelUI.prototype, {
      * the film is saved, the panel's top row says so beside Make film, with how far it is. If Swarm has nothing left and no film came, the
      * line says that it ended without one; Swarm's own message says why. */
     filmStarted() {
-        let film = this.filmRun = { proj: this.proj, percent: null, idle: 0 };
+        let film = this.filmRun = { proj: this.proj, now: 0, idle: 0 };
         this.doneFilm = null;
         let look = async () => {
             if (this.filmRun !== film) {
@@ -706,13 +705,16 @@ Object.assign(VSPanelUI.prototype, {
     filmStateText() {
         let film = this.filmRun?.proj === this.proj && this.filmRun;
         if (film) {
-            return film.request ? `Film is being joined… ${Math.round((film.percent || 0) * 100)} %` : 'Film: sent to Swarm, waiting for its turn…';
+            // the join's own number (frames written of all frames), not Swarm's overall one: that counts the job's steps, each as done
+            // when it starts, and a join is many tiny steps and one that does all the work (owner 2026-12-25: "the progress percent on
+            // join film start with 95%")
+            return film.request ? `Film is being joined… ${Math.round((film.now || 0) * 100)} %` : 'Film: sent to Swarm, waiting for its turn…';
         }
         return this.filmFailed?.proj === this.proj ? 'Film: ended without a film - see Swarm\'s message' : '';
     },
 
     /** The film's strip under the top row (owner 2026-12-25: "i don't see it happen, unless i close the panel / can you mirror it into the
-     * panel?"): what Swarm's own page shows of the joining - its two bars, its preview if Swarm sends one - and the line of text. Always the
+     * panel?"): how far the joining is - one bar, Swarm's preview if it sends one - and the line of text. Always the
      * same element, put back after every redraw, so it goes on moving. */
     showFilmState() {
         let spot = this.root?.querySelector('[data-filmspot]');
@@ -727,13 +729,12 @@ Object.assign(VSPanelUI.prototype, {
         if (!this.filmEl) {
             this.filmEl = document.createElement('div');
             this.filmEl.className = 'vsp-filmrow';
-            this.filmEl.innerHTML = '<div class="line"></div><div class="bars"><div class="all"></div><div class="now"></div></div><img alt="">';
+            this.filmEl.innerHTML = '<div class="line"></div><div class="bars"><div class="all"></div></div><img alt="">';
         }
         let el = this.filmEl, img = el.querySelector('img');
         el.querySelector('.line').textContent = text;
         el.classList.toggle('runs', !!film);
-        el.querySelector('.all').style.width = `${(film?.percent || 0) * 100}%`;
-        el.querySelector('.now').style.width = `${(film?.now || 0) * 100}%`;
+        el.querySelector('.all').style.width = `${(film?.now || 0) * 100}%`;
         if (film?.preview && img.getAttribute('src') != film.preview) {
             img.src = film.preview;
         }
