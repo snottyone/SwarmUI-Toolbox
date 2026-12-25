@@ -1163,26 +1163,51 @@ class VSPanelUI {
         return `${name}`.replace(/\.(safetensors|ckpt|pt|bin|gguf)$/i, '').toLowerCase();
     }
 
-    /** The LoRA list from Swarm. fresh = ask Swarm again: the picker does that on every open, since a list read once
-     *  never showed a LoRA that arrived later (owner 2026-12-25: "lora picker in panel does not pick up new ones"). */
-    async loadLoras(fresh) {
-        if (this.loras && !fresh) {
+    /** The LoRA list from Swarm, read once for the panel (preview pictures of the LoRAs in the clips). */
+    async loadLoras() {
+        if (this.loras) {
             return this.loras;
         }
         let d = await this.request('ListModels', { path: '', depth: 20, subtype: 'LoRA', sortBy: 'Name', allowRemote: true, sortReverse: false, dataImages: true });
         this.loras = { folders: (d.folders || []).slice().sort((a, b) => a.localeCompare(b)), files: d.files || [] };
-        for (let f of this.loras.files) {
+        this.keepLoraPreviews(this.loras.files);
+        return this.loras;
+    }
+
+    keepLoraPreviews(files) {
+        for (let f of files) {
             if (f.preview_image && !f.preview_image.includes('placeholder')) {
                 this.loraPreviews[this.loraKey(f.name)] = f.preview_image;
             }
         }
+    }
+
+    /** Asks Swarm again for the MINIMAX LoRA folder alone (what the picker shows) and puts the answer into the kept list.
+     *  The picker does this on every open, behind the list it already shows: a list read once never showed a LoRA that
+     *  arrived later (owner 2026-12-25: "lora picker in panel does not pick up new ones"), and waiting for the whole LoRA
+     *  list on every open was "noticably slower to pop". */
+    async rereadMinimaxLoras() {
+        let mm = name => /^minimax(\/|$)/i.test(name);
+        // Swarm compares the folder name letter for letter, so it is asked by the spelling it gave before
+        let root = (this.loras?.folders || []).find(f => /^minimax$/i.test(f));
+        if (!root) {
+            this.loras = null;
+            return await this.loadLoras();
+        }
+        let d = await this.request('ListModels', { path: root, depth: 20, subtype: 'LoRA', sortBy: 'Name', allowRemote: true, sortReverse: false, dataImages: true });
+        let folders = [root].concat((d.folders || []).map(f => `${root}/${f}`)), files = d.files || [];
+        this.loras = {
+            folders: this.loras.folders.filter(f => !mm(f)).concat(folders).sort((a, b) => a.localeCompare(b)),
+            files: this.loras.files.filter(f => !mm(f.name)).concat(files)
+        };
+        this.keepLoraPreviews(files);
         return this.loras;
     }
 
     async openLoraPicker(stageIndex) {
-        let list;
+        let list, kept = !!this.loras;
         try {
-            list = await this.loadLoras(true);
+            list = await this.loadLoras();
         }
         catch (e) {
             this.fail(`MoviePanel: the LoRA list could not be read: ${e.message}`);
@@ -1190,7 +1215,9 @@ class VSPanelUI {
         }
         // a MiniMax builder: only the MINIMAX LoRA folder and its subfolders (owner: "MAYBE just show the ones we need")
         let mm = name => /^minimax(\/|$)/i.test(name);
-        list = { folders: list.folders.filter(mm), files: list.files.filter(f => mm(f.name)) };
+        let only = l => ({ folders: l.folders.filter(mm), files: l.files.filter(f => mm(f.name)) });
+        let sig = l => l.folders.join('|') + '||' + l.files.map(f => f.name).join('|');
+        list = only(list);
         // no "(all)": each folder shows only the LoRAs directly in it (owner: "it should NOT show subfolder's content on the
         // top level", "Remove (all)")
         let folder = localStorage.getItem('vsp_lorafolder') || '';
@@ -1236,6 +1263,19 @@ class VSPanelUI {
         });
         fill();
         search.focus();
+        if (kept) {
+            // the picker is up with the kept list; Swarm's present one follows and replaces it when it differs
+            this.rereadMinimaxLoras().then(l => {
+                let now = only(l);
+                if (pop.isConnected && sig(now) != sig(list)) {
+                    list = now;
+                    if (!list.folders.includes(folder)) {
+                        folder = list.folders[0] || '';
+                    }
+                    fill();
+                }
+            }, e => this.fail(`MoviePanel: the LoRA list could not be read again: ${e.message}`));
+        }
     }
 
     // ---------- popups and questions ----------
