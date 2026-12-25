@@ -4073,6 +4073,21 @@ class VSPanelUI {
         // a mouse up the page never gets (select list, drag, outside the window)
         window.addEventListener('mousemove', e => e.buttons == 0 && this.release(), true);
         window.addEventListener('keydown', () => this.release(), true);
+        // Owner 2026-12-25: "the sound plays in BOTH windows when a clip is done", "swarm should STAY paused, from the moment it arrives,
+        // until i go there and click play". While the panel is open, a video that Swarm starts is paused at once (the panel covers it, so
+        // nobody clicked it); a video started in the panel also pauses one of Swarm's that was already playing when the panel was opened.
+        document.addEventListener('play', e => {
+            let video = e.target;
+            if (!(video instanceof HTMLMediaElement) || !this.isOpen()) {
+                return;
+            }
+            if (this.root.contains(video)) {
+                document.querySelectorAll('video, audio').forEach(v => !this.root.contains(v) && !v.paused && v.pause());
+            }
+            else {
+                video.pause();
+            }
+        }, true);
         this.root.addEventListener('click', e => this.onClick(e));
         this.root.addEventListener('input', e => e.target.dataset?.raw && this.growPrompt());
         // capture: a real pick in a select reaches it as a NON-bubbling 'change' sent by a page script (isTrusted false) -
