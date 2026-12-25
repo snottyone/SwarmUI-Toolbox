@@ -206,7 +206,7 @@ Object.assign(VSPanelUI.prototype, {
             }
             this.seedStays(clip.id, this.version(clip.id, t.view));
             let id = this.newKey('n');
-            t.drafts.push({ id, snap: null });
+            t.drafts.push({ id, snap: null, from: t.view });
             t.view = id;
             changed = true;
         });
@@ -229,7 +229,7 @@ Object.assign(VSPanelUI.prototype, {
         }
         this.seedStays(clip.id, this.version(clip.id, t.view));
         let id = this.newKey('n');
-        t.drafts.push({ id, snap: null });
+        t.drafts.push({ id, snap: null, from: t.view });
         t.view = id;
         this.markDirty();
         let made = document.createElement('div');
@@ -813,6 +813,140 @@ Object.assign(VSPanelUI.prototype, {
         let clip = doc.clips[this.sel], run = clip && this.isRunning(clip.id) ? this.proj.run : null;
         let view = clip && this.takesOf(clip.id).view;
         this.root.querySelectorAll('.vsp-own').forEach(box => box.classList.toggle('amber', !!run && !this.isVersion(view)));
+        try {
+            this.markChanged(doc);
+        }
+        catch (e) {
+            this.fail(`MoviePanel: the changed fields could not be marked: ${e.message}`);
+        }
+    },
+
+    /** The version a [next] is compared with: the one it was made from; for a [next] from before that was noted, or whose version is gone, the
+     * one with the tick, else the newest. Null = there is none. */
+    baseOf(clipId) {
+        let t = this.takesOf(clipId), draft = t.drafts.find(d => d.id == t.view), list = this.versionsOf(clipId) || [];
+        let has = name => name && list.find(v => v.version == name && v.info?.snap);
+        return this.isVersion(t.view) ? null : has(draft?.from) || has(draft?.pencil) || has(t.pick) || list.filter(v => v.info?.snap).pop() || null;
+    },
+
+    /** Owner 2026-12-25: "the yellow ones for a changed data gen - could that be kept, but flash only the CHANGED fields? (i fucked up and
+     * changed something in the wrong clip, and then searched for what did change?????". In a [next], every field that differs from the version
+     * it is compared with (baseOf) gets a yellow edge, steady; a section with such a field gets a yellow name, so that a folded one shows it
+     * too; what was taken away (a LoRA, a picture, a stage) is named in a yellow line, since there is no field left to mark. */
+    markChanged(doc) {
+        let own = [...this.root.querySelectorAll('.vsp-own')];
+        own.forEach(box => {
+            box.querySelectorAll('.vsp-chg').forEach(el => el.classList.remove('vsp-chg'));
+            box.querySelectorAll('.vsp-haschg').forEach(el => el.classList.remove('vsp-haschg'));
+            box.querySelectorAll('.vsp-gone').forEach(el => el.remove());
+        });
+        let clip = doc.clips[this.sel], base = clip && this.baseOf(clip.id);
+        if (!base) {
+            return;
+        }
+        let was = base.info.snap, now = this.snapOf(this.sel, doc), name = this.shortName(base.version);
+        let same = (a, b) => this.printOf({ x: a }) == this.printOf({ x: b });
+        let all = sel => own.flatMap(box => [...box.querySelectorAll(sel)]);
+        let covered = new Set(), mark = el => el?.classList.add('vsp-chg');
+        let gone = (before, text) => {
+            if (before) {
+                let line = document.createElement('div');
+                line.className = 'vsp-gone';
+                line.textContent = text;
+                before.parentElement.insertBefore(line, before);
+            }
+        };
+        let a = was.clip || {}, b = now.clip || {};
+        // the clip's own settings
+        for (let el of all('[data-clip-key]')) {
+            let key = el.dataset.clipKey;
+            covered.add(key);
+            if (key in a || key in b) { // not: skip and the join, which belong to the project and are in no version
+                same(a[key], b[key]) || mark(el);
+            }
+        }
+        // stages: settings, LoRAs, keyframe strengths
+        covered.add('stages').add('audioOnly');
+        let sa = a.stages || [], sb = b.stages || [];
+        for (let el of all('[data-stage][data-skey]')) {
+            let si = parseInt(el.dataset.stage), key = el.dataset.skey;
+            if (!same(sa[si]?.[key], sb[si]?.[key]) || (key == 'audioOnly' && !same(a.audioOnly, b.audioOnly))) {
+                mark(el);
+            }
+        }
+        for (let el of all('[data-lora]')) {
+            let [si, li] = el.dataset.lora.split(':').map(n => parseInt(n)), lora = sb[si]?.loras?.[li];
+            let old = (sa[si]?.loras || []).find(l => l.name == lora?.name);
+            if (!old) {
+                mark(el.closest('.vsp-lora')); // a LoRA the version did not have
+            }
+            else if (!same(old.weight, lora.weight)) {
+                mark(el);
+            }
+        }
+        for (let el of all('[data-kfs]')) {
+            let [si, ki] = el.dataset.kfs.split(':').map(n => parseInt(n));
+            same(sa[si]?.keyframeStrengths?.[ki] ?? 1, sb[si]?.keyframeStrengths?.[ki] ?? 1) || mark(el);
+        }
+        sb.forEach((stage, si) => {
+            let names = (stage.loras || []).map(l => l.name), lost = (sa[si]?.loras || []).filter(l => !names.includes(l.name));
+            if (lost.length) {
+                gone(all(`[data-addlora="${si}"]`)[0], `${name} also had: ${lost.map(l => `${this.baseName(l.name)} (${l.weight})`).join(', ')}`);
+            }
+        });
+        if (sa.length != sb.length) {
+            gone(all('[data-fold="stages"] > .fb')[0]?.firstElementChild, `${name} had ${sa.length} stage${sa.length == 1 ? '' : 's'}`);
+            sb.slice(sa.length).forEach((s, k) => mark(all('.vsp-stage')[sa.length + k]));
+        }
+        // keyframes
+        covered.add('keyframes');
+        let ka = a.keyframes || [], kb = b.keyframes || [];
+        for (let el of all('[data-kf][data-kfkey]')) {
+            let ki = parseInt(el.dataset.kf);
+            same(ka[ki]?.[el.dataset.kfkey], kb[ki]?.[el.dataset.kfkey]) || mark(el);
+        }
+        kb.forEach((k, ki) => {
+            let row = all(`[data-delkf="${ki}"]`)[0]?.closest('.vsp-ref');
+            if (row && !same(ka[ki], k) && !row.querySelector('.vsp-chg')) {
+                mark(row); // its picture
+            }
+        });
+        if (ka.length > kb.length) {
+            gone(all('[data-addkf]')[0], `${name} had ${ka.length} keyframe${ka.length == 1 ? '' : 's'}`);
+        }
+        // references
+        covered.add('references');
+        let ra = a.references || [], rb = b.references || [], file = r => r?.uploadedMedia?.fileName || r?.source || r?.kind || '?';
+        rb.forEach((r, ri) => same(ra[ri], r) || mark(all(`[data-delref="${ri}"]`)[0]?.closest('.vsp-ref')));
+        if (ra.some(r => !rb.some(x => same(x, r)))) {
+            gone(all('[data-pickpic]')[0], `${name} had: ${ra.map(file).join(', ') || 'none'}`);
+        }
+        // the prompt
+        let fa = was.fields || {}, fb = now.fields || {};
+        for (let el of all('[data-val]')) {
+            same(fa.values?.[el.dataset.val], fb.values?.[el.dataset.val]) || mark(el);
+        }
+        all('[data-tmpl]').forEach(el => same(fa.template, fb.template) || mark(el));
+        all('[data-raw]').forEach(el => (was.fields && now.fields ? same(fa.raw, fb.raw) : same(was.text, now.text)) || mark(el));
+        all('[data-finaltext]').forEach(el => same(`${was.text || ''}`.trim(), `${now.text || ''}`.trim()) || mark(el));
+        // the start picture and its part
+        all('[data-startpic]').forEach(el => same(was.start, now.start) || mark(el));
+        all('.vsp-startpart').forEach(el => same(was.crop, now.crop) || mark(el));
+        // sound and source video: their own field where it is a setting of the clip, and the section's name
+        let rest = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(key => !covered.has(key) && !same(a[key], b[key]));
+        for (let el of all('[data-au]')) {
+            rest.includes(el.dataset.au) && mark(el);
+        }
+        let section = { audio: rest.filter(key => /audio/i.test(key)), src: rest.filter(key => key == 'initVideo') };
+        for (let [fold, keys] of Object.entries(section)) {
+            keys.length && all(`[data-fold="${fold}"]`)[0]?.classList.add('vsp-haschg');
+        }
+        // whatever has no field in the panel is at least named: nothing that differs stays unseen
+        let other = rest.filter(key => !section.audio.includes(key) && !section.src.includes(key));
+        if (other.length) {
+            gone(own[own.length - 1]?.firstElementChild, `Also not as in ${name}: ${other.join(', ')}`);
+        }
+        own.forEach(box => box.querySelectorAll('.vsp-fold').forEach(fold => fold.querySelector('.vsp-chg, .vsp-gone') && fold.classList.add('vsp-haschg')));
     },
 
     // ---------- making ----------
@@ -1456,7 +1590,7 @@ Object.assign(VSPanelUI.prototype, {
         if (old && this.promptTouched(i, f)) { // a version in the fields stays by itself
             old.snap = this.snapOf(i, doc);
             let id = this.newKey('n');
-            t.drafts.push({ id, snap: null });
+            t.drafts.push({ id, snap: null, from: old.from });
             t.view = id;
         }
         this.proj.fields[clip.id] = made;
