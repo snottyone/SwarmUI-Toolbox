@@ -102,6 +102,13 @@ class VSPanelUI {
     }
 
     fail(text) {
+        // Swarm's error box holds one message: one that follows another at once is shown with it, not in its place
+        // (the reason a waiting clip could not start was overwritten by the line saying what else did not start)
+        let now = Date.now();
+        if (this.lastFail && now - this.lastFail.at < 2000 && !this.lastFail.text.includes(text)) {
+            text = `${this.lastFail.text}\n${text}`;
+        }
+        this.lastFail = { text, at: now };
         showError(text);
     }
 

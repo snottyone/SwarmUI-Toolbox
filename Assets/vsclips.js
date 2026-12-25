@@ -421,6 +421,21 @@ Object.assign(VSPanelUI.prototype, {
             panel.liveData(data);
             return result;
         };
+        // Swarm's Interrupt, whichever button asks for it (the panel's Stop or Swarm's own): the running clip is marked as
+        // stopped by hand, so that what waits behind it still starts (owner 2026-12-25, "queue": a stop had dropped the line)
+        let interrupt = mainGenHandler.doInterrupt;
+        mainGenHandler.doInterrupt = function(...args) {
+            panel.stopAsked();
+            return interrupt.apply(this, args);
+        };
+    },
+
+    stopAsked() {
+        let run = this.proj?.run;
+        if (run) {
+            run.stopped = true;
+            this.saveProj();
+        }
     },
 
     liveData(data) {
@@ -1178,7 +1193,8 @@ Object.assign(VSPanelUI.prototype, {
                 }
             }
         }
-        if (!v && proj.line?.length) {
+        // a run that failed drops what waits behind it; one the owner stopped does not: the next in line starts
+        if (!v && proj.line?.length && !run.stopped) {
             this.dropLine(proj, 0);
         }
         this.markDirty();
