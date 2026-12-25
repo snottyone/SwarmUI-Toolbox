@@ -22,6 +22,24 @@ class VSWorkflow {
         return (list || []).find(n => norm(n) == norm(name)) ?? null;
     }
 
+    /** A LoRA by the folder and name the project holds; when it is not there any more, by its file name alone, wherever it
+     *  lies now (owner 2026-12-25, after moving LoRAs into a subfolder: "do paths need fixing in the save files?"; Swarm does
+     *  the same for wildcards). Two LoRAs of that file name in different folders: none is taken, the problem says so. */
+    static findLora(list, name, what, problems) {
+        let found = VSWorkflow.match(list, name);
+        if (found !== null) {
+            return found;
+        }
+        let base = n => `${n}`.replace(/\\/g, '/').split('/').pop().replace(/\.(safetensors|sft|gguf)$/i, '').toLowerCase();
+        let same = (list || []).filter(n => base(n) == base(name));
+        if (same.length == 1) {
+            return same[0];
+        }
+        problems.push(same.length ? `${what} ${name} is not at that place any more, and ComfyUI on this PC lists its file name in ${same.length} folders (${same.join(', ')}): choose it again in the clip.`
+            : `ComfyUI on this PC does not list ${what} ${name}.`);
+        return null;
+    }
+
     /** A clip that is a finished video (Source video, a file), not made by H3. */
     static isVideo(clip) {
         return !!clip.initVideo && clip.initVideo.source != 'Previous Clip';
@@ -151,7 +169,7 @@ class VSWorkflow {
         for (let c of clips.filter(x => !x.video)) {
             c.model = need(lists.unet, c.model, `Clip ${c.index}'s model`);
             for (let l of c.loras) {
-                l.name = need(lists.lora, l.name, `Clip ${c.index}'s LoRA`);
+                l.name = VSWorkflow.findLora(lists.lora, l.name, `Clip ${c.index}'s LoRA`, problems);
             }
             if (c.attention) need(lists.attention, c.attention, `Clip ${c.index}'s attention`);
             need(lists.sampler, c.sampler, `Clip ${c.index}'s sampler`);

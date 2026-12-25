@@ -1174,6 +1174,18 @@ class VSPanelUI {
         return this.loras;
     }
 
+    /** A LoRA's picture: by folder and name, else by its file name alone when just one LoRA has it (a LoRA moved to
+     *  another folder keeps its picture in the clips that still name the old place). */
+    loraPreview(name) {
+        let key = this.loraKey(name);
+        if (this.loraPreviews[key]) {
+            return this.loraPreviews[key];
+        }
+        let base = k => k.split('/').pop();
+        let same = Object.keys(this.loraPreviews).filter(k => base(k) == base(key));
+        return same.length == 1 ? this.loraPreviews[same[0]] : null;
+    }
+
     keepLoraPreviews(files) {
         for (let f of files) {
             if (f.preview_image && !f.preview_image.includes('placeholder')) {
@@ -1200,6 +1212,13 @@ class VSPanelUI {
             folders: this.loras.folders.filter(f => !mm(f)).concat(folders).sort((a, b) => a.localeCompare(b)),
             files: this.loras.files.filter(f => !mm(f.name)).concat(files)
         };
+        // pictures of MINIMAX LoRAs that are no longer at that place go, so a moved one is not counted twice
+        let have = new Set(files.map(f => this.loraKey(f.name)));
+        for (let k of Object.keys(this.loraPreviews)) {
+            if (mm(k) && !have.has(k)) {
+                delete this.loraPreviews[k];
+            }
+        }
         this.keepLoraPreviews(files);
         return this.loras;
     }
@@ -2749,7 +2768,7 @@ class VSPanelUI {
         let samplers = this.selectOptions('input_sampler'), schedulers = this.selectOptions('input_scheduler'), ups = this.selectOptions('input_refinerupscalemethod');
         let inner = (clip.stages || []).map((s, si) => {
             let loras = (s.loras || []).map((l, li) => {
-                let prev = this.loraPreviews[this.loraKey(l.name)];
+                let prev = this.loraPreview(l.name);
                 let others = doc.clips.reduce((n, c) => n + (c.stages || []).length, 0) - 1;
                 let missing = this.stagesWithoutLora(doc, si, l.name).length;
                 let toOthers = others < 1 ? '' : `<button class="vsp-btn small" data-loraothers="${si}:${li}" style="margin-top:3px"${missing ? '' : ' disabled'} title="${missing ? `Adds it with this strength to all other clips and stages that do not have it (${missing})` : 'All other clips and stages have it already'}">Add to others</button>`;
