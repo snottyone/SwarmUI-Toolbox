@@ -3354,7 +3354,7 @@ class VSPanelUI {
             + (toggle ? `<label class="vsp-toggle"><input type="checkbox" data-enable="1"${toggle.checked ? ' checked' : ''}> VideoStages enabled</label><span class="vsp-sep"></span>` : '')
             + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button><button class="vsp-btn" data-act="workflow" title="Saves the project as a ComfyUI workflow with locked joins (node pack ComfyUI-H3-TimelineLongVideos) into the Comfy tab's Workflows bar">Save as Comfy workflow</button>`
             + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
-            + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makeenabled" title="Makes one new version of every clip that is switched to Enabled in the list on the left, in the film's order; a clip that continues goes on from the new version of the clip before">Make enabled clips</button><button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><label class="vsp-toggle" title="On: the film is saved without a sound track, and the panel's players are silent. The clips keep their sound, so turning it off again needs no new clips."><input type="checkbox" data-nosound="1"${this.proj.noSound ? ' checked' : ''}> No sound</label><button class="vsp-btn big" data-act="playfilm" title="Plays the film from the ticked versions: joined exactly as Make film joins it, but not saved to Swarm's output. No clip is made; the first time it takes as long as the joining does.">▶ Play film</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button><button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">${this.hasVs() ? 'Generate without VS' : 'Generate'}</button>${this.hasVs() ? '<button class="vsp-btn em big" data-act="generate">Generate</button>' : ''}<button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
+            + `<span class="vsp-spacer"></span>${this.differHtml(doc)}<button class="vsp-btn big" data-act="makeenabled" title="Makes one new version of every clip that is switched to Enabled in the list on the left, in the film's order; a clip that continues goes on from the new version of the clip before">Make enabled clips</button><button class="vsp-btn big" data-act="makemissing" title="Makes the clips that have no version yet or are outdated">Make missing clips</button><label class="vsp-toggle" title="On: the film is saved without a sound track, and the panel's players are silent. The clips keep their sound, so turning it off again needs no new clips."><input type="checkbox" data-nosound="1"${this.proj.noSound ? ' checked' : ''}> No sound</label><button class="vsp-btn big" data-act="playfilm" title="Plays the film from the ticked versions: joined exactly as Make film joins it, but not saved to Swarm's output. No clip is made; the first time it takes as long as the joining does.">▶ Play film</button><button class="vsp-btn em big" data-act="makefilm" title="Joins the ticked versions to the film; missing and outdated clips are made first">Make film</button>${this.doneFilm?.proj === this.proj ? '<button class="vsp-btn big" data-act="donefilm" title="Plays the film that Make film has just saved: the file itself, in its own size">▶ Finished film</button>' : ''}<button class="vsp-btn big" data-act="ownfilm" title="Makes the film with the Toolbox's own H3 nodes: a 'continue' really goes on from the clip before. VideoStages is not used.">${this.hasVs() ? 'Generate without VS' : 'Generate'}</button>${this.hasVs() ? '<button class="vsp-btn em big" data-act="generate">Generate</button>' : ''}<button class="vsp-btn" data-close="1">Close (Esc / F8)</button></div>`
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
             + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button>${doc.clips.length ? `<button class="vsp-btn" data-act="addcontinue" title="A new clip that goes on from Clip ${doc.clips.length - 1}, with everything of it: prompt, length, settings, LoRAs and picture. The join is set to continue.">+ Continue</button>` : ''}</div>`
             + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
@@ -3368,7 +3368,7 @@ class VSPanelUI {
             this.closeBig(); // another project was opened
         }
         if (this.big) {
-            this.root.querySelector('.vsp-right').appendChild(this.big.el); // the same element: zoom and position stay
+            this.root.appendChild(this.big.el); // the same element: zoom and position stay
             this.big.mark?.();
         }
         this.showLive();
@@ -3468,15 +3468,46 @@ class VSPanelUI {
         root.querySelectorAll('.vsp-grip').forEach(grip => grip.addEventListener('mousedown', e => this.startDrag(e, grip)));
     }
 
-    /** The clicked picture large over the right column, so the prompt fields stay free (owner 2026-12-23: "is enlarging the pic possible
-     * THERE? to get some detail for the prompt?"). Wheel zooms at the mouse, dragging moves; stays open until ✕ or Esc. */
-    showBig(src, name) {
+    /** The viewer is a lightbox over the whole panel (owner 2026-12-25: "REALLY tedious to go through on the right, especially since they only
+     * close on clicking a tiny X that is in the wilderlands / lightbox instead"): Esc, the Close button or a click beside the picture or video
+     * closes it. A video is shown in its own pixels, never made bigger or smaller ("only ... if it is in original res, not resized up OR
+     * down"); one that is bigger than the window is scrolled. */
+    lightbox(el) {
+        el.addEventListener('click', e => {
+            if (e.target.closest('[data-x]') || e.target.matches('.vsp-big, .bm, .bv')) {
+                this.closeBig();
+            }
+        });
+        el.querySelectorAll('video').forEach(video => {
+            let size = () => video.videoWidth && (video.style.width = `${video.videoWidth / window.devicePixelRatio}px`);
+            video.addEventListener('loadedmetadata', size);
+            window.addEventListener('resize', () => this.big?.el === el && size()); // the browser's zoom changes its pixel size
+        });
+        this.root.appendChild(el);
+    }
+
+    /** The picture to the left (-1) or right (1) of the one in the lightbox, among the pictures it was clicked in. */
+    stepBig(by) {
+        let big = this.big;
+        if (!big?.list || big.list.length < 2) {
+            return false;
+        }
+        let at = (big.at + by + big.list.length) % big.list.length, path = big.list[at];
+        this.image(path).then(src => this.big === big && big.show(src, this.baseName(path), at), e => this.fail(`MoviePanel: ${e.message}`));
+        return true;
+    }
+
+    /** The clicked picture large, fitted into the window (owner 2026-12-23: "is enlarging the pic possible THERE? to get some detail for the
+     * prompt?"). Wheel zooms at the mouse, dragging the picture moves it; arrows or the left/right keys go through the pictures of list. */
+    showBig(src, name, list = null, at = 0) {
         this.closeBig();
         let el = document.createElement('div');
         el.className = 'vsp-big';
-        el.innerHTML = `<div class="bh"><span>${this.esc(name)}</span><button class="vsp-btn small" title="Close the picture (Esc)">✕</button></div><div class="bv"><img alt="" draggable="false"></div>`;
+        let many = list && list.length > 1;
+        el.innerHTML = `<div class="bh"><span></span>${many ? '<button class="vsp-btn" data-step="-1" title="The picture before (left arrow key)">‹</button><button class="vsp-btn" data-step="1" title="The next picture (right arrow key)">›</button>' : ''}<button class="vsp-btn" data-x="1">Close (Esc)</button></div><div class="bv"><img alt="" draggable="false"></div>`;
         let view = el.querySelector('.bv'), img = el.querySelector('img');
-        let big = this.big = { el, proj: this.proj };
+        let big = this.big = { el, proj: this.proj, list: many ? list : null, at };
+        el.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => this.stepBig(parseInt(b.dataset.step))));
         let scale = 0, x = 0, y = 0; // scale 0 = not zoomed: fitted into the view
         let fit = () => Math.min(view.clientWidth / img.naturalWidth, view.clientHeight / img.naturalHeight);
         let place = () => {
@@ -3505,7 +3536,7 @@ class VSPanelUI {
         }, { passive: false });
         el.addEventListener('mousedown', e => {
             e.preventDefault(); // the cursor stays in the prompt field
-            if (e.button != 0 || !view.contains(e.target)) {
+            if (e.button != 0 || e.target != img) {
                 return;
             }
             let fromX = e.clientX - x, fromY = e.clientY - y;
@@ -3521,11 +3552,16 @@ class VSPanelUI {
             document.addEventListener('mousemove', move);
             document.addEventListener('mouseup', up);
         });
-        el.querySelector('button').addEventListener('click', () => this.closeBig());
         img.addEventListener('load', place);
         new ResizeObserver(place).observe(view);
-        img.src = src;
-        this.root.querySelector('.vsp-right').appendChild(big.el);
+        big.show = (source, title, index) => {
+            scale = x = y = 0;
+            big.at = index;
+            el.querySelector('.bh span').textContent = many ? `${title}  ·  ${index + 1} of ${list.length}` : title;
+            img.src = source;
+        };
+        big.show(src, name, at);
+        this.lightbox(el);
     }
 
     closeBig() {
@@ -3583,7 +3619,10 @@ class VSPanelUI {
         }
         if (t.matches('.vsp-pic img, .vsp-ref img')) {
             if (t.naturalWidth) { // else it could not be read, and the reason stands in its place
-                this.showBig(t.src, t.dataset.pic ? this.baseName(t.dataset.pic) : '');
+                // the pictures beside it, to go through: the project's, or this clip's
+                let list = [...t.closest('.vsp-pics, .vsp-own')?.querySelectorAll('.vsp-pic img[data-pic], .vsp-ref img[data-pic]') || []].filter(x => x.naturalWidth).map(x => x.dataset.pic);
+                let at = list.indexOf(t.dataset.pic);
+                this.showBig(t.src, t.dataset.pic ? this.baseName(t.dataset.pic) : '', at < 0 ? null : list, Math.max(0, at));
             }
             return;
         }
@@ -3612,6 +3651,7 @@ class VSPanelUI {
         else if (act == 'makemissing') this.makeMissing(false);
         else if (act == 'makeenabled') this.makeEnabled();
         else if (act == 'makefilm') this.makeMissing(true);
+        else if (act == 'donefilm') this.showDoneFilm();
         else if (act == 'playfilm') this.playFilm();
         else if (act == 'generate') {
             // owner: "clicking generate should close the panel"
@@ -4105,6 +4145,11 @@ class VSPanelUI {
             e.preventDefault();
             e.stopImmediatePropagation();
             this.toggle();
+        }
+        else if ((e.key == 'ArrowLeft' || e.key == 'ArrowRight') && this.isOpen() && this.big?.list && !this.root.querySelector('.vsp-pop')) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            this.stepBig(e.key == 'ArrowLeft' ? -1 : 1);
         }
         else if (e.key == 'Escape' && this.isOpen()) {
             e.preventDefault();

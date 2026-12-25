@@ -442,11 +442,39 @@ Object.assign(VSPanelUI.prototype, {
                 this.live.el.querySelector('.now').style.width = `${(p.current_percent || 0) * 100}%`;
             }
         }
+        else if (typeof data.image == 'string' && !data.image.startsWith('data:') && `${data.metadata || ''}`.includes('"film_clips"') && !`${data.metadata}`.includes('"movie_clip"')) {
+            this.filmDone(data.image);
+        }
         else if (data.image && this.live && this.live.request == data.request_id) {
             this.live.el.remove();
             this.live = null;
             this.watchRun(); // else the version is shown as finished only at the next look
         }
+    },
+
+    /** Make film has finished (owner 2026-12-25: "the panel does not display the finished movie, instead it shoves me into swarm"): a button
+     * "Finished film" comes up beside Make film. Nothing opens by itself: the film may be done minutes later, in the middle of typing. */
+    filmDone(src) {
+        this.doneFilm = { proj: this.proj, src };
+        this.render(true);
+    },
+
+    /** The saved file itself, in the lightbox. */
+    showDoneFilm() {
+        let src = this.doneFilm?.proj === this.proj && this.doneFilm.src;
+        if (!src) {
+            return;
+        }
+        this.closeBig();
+        let el = document.createElement('div');
+        el.className = 'vsp-big';
+        el.innerHTML = `<div class="bh"><span>The finished film, as Swarm saved it: ${this.esc(decodeURIComponent(src.split('/').pop()))}</span><button class="vsp-btn" data-x="1">Close (Esc)</button></div><div class="bm"><video controls></video></div>`;
+        this.big = { el, proj: this.proj, urls: [] };
+        el.addEventListener('mousedown', e => e.target.tagName != 'VIDEO' && e.preventDefault());
+        this.lightbox(el);
+        let video = el.querySelector('video');
+        video.src = src;
+        video.play().catch(() => {}); // the browser wants a click first: the controls are there
     },
 
     liveBox() {
@@ -723,12 +751,7 @@ Object.assign(VSPanelUI.prototype, {
     queue(entries) {
         this.proj.line = [...(this.proj.line || []), ...entries];
         this.saveProj();
-        if (entries.every(e => e.film)) {
-            this.close(); // the film has no preview here: it comes up in Swarm
-        }
-        else {
-            this.render(true);
-        }
+        this.render(true); // a film too: it is played here when it is finished (filmDone)
         this.startNext();
     },
 
@@ -1253,7 +1276,7 @@ Object.assign(VSPanelUI.prototype, {
         let el = document.createElement('div');
         el.className = 'vsp-big';
         el.innerHTML = `<div class="bh"><span>Clip ${i} · ${this.shortName(v.version)}${v.info?.video ? ` · ${this.esc(v.info.made.video)}` : ''}${from ? ` · begins with the ${from.lock} frames it took over; the join itself is in Play film` : ''}</span><button class="vsp-btn small em" data-use="1">Use</button>`
-            + `<button class="vsp-btn small" data-x="1" title="Close (Esc)">✕</button></div><div class="bm"><video controls></video></div>`;
+            + `<button class="vsp-btn" data-x="1">Close (Esc)</button></div><div class="bm"><video controls></video></div>`;
         let big = this.big = { el, proj: this.proj, clip: clipId, version: v.version, urls: [] };
         let video = el.querySelector('video'), use = el.querySelector('[data-use]');
         big.mark = () => {
@@ -1263,14 +1286,13 @@ Object.assign(VSPanelUI.prototype, {
         };
         big.mark();
         el.addEventListener('mousedown', e => e.target.tagName != 'VIDEO' && e.preventDefault());
-        el.querySelector('[data-x]').addEventListener('click', () => this.closeBig());
         use.addEventListener('click', () => {
             this.takesOf(clipId).pick = v.version;
             big.mark();
             this.markDirty();
             this.render(true);
         });
-        this.root.querySelector('.vsp-right').appendChild(el);
+        this.lightbox(el);
         try {
             let url = await this.blobUrl(`${v.folder}\\clip.mp4`);
             if (this.big !== big) {
@@ -1346,18 +1368,17 @@ Object.assign(VSPanelUI.prototype, {
         });
         let el = document.createElement('div');
         el.className = 'vsp-big';
-        el.innerHTML = `<div class="bh"><span>The film from the ticked versions, joined as Make film joins it${sound ? '' : ' · no sound'}${notes.length ? ` · ⚠ ${this.esc(notes.join(' · '))}` : ''}</span><button class="vsp-btn small" data-x="1" title="Close (Esc)">✕</button></div>`
+        el.innerHTML = `<div class="bh"><span>The film from the ticked versions, joined as Make film joins it${sound ? '' : ' · no sound'}${notes.length ? ` · ⚠ ${this.esc(notes.join(' · '))}` : ''}</span><button class="vsp-btn" data-x="1">Close (Esc)</button></div>`
             + `<div class="bm"><video controls></video><div class="vsp-wait">looking for the film…</div></div>`
             + `<div class="vsp-film"><span>Go to</span>${parts.map((p, k) => `<button class="vsp-btn small" data-at="${Math.max(0, p.at - (k ? 2 : 0))}" title="${k ? `2 s before Clip ${p.i} comes in` : 'The beginning'}">${k ? '→ ' : ''}Clip ${p.i}</button>`).join('')}</div>`;
         let big = this.big = { el, proj: this.proj, urls: [] };
         let video = el.querySelector('video'), wait = el.querySelector('.vsp-wait');
         el.addEventListener('mousedown', e => e.target.tagName != 'VIDEO' && e.preventDefault());
-        el.querySelector('[data-x]').addEventListener('click', () => this.closeBig());
         el.querySelectorAll('[data-at]').forEach(b => b.addEventListener('click', () => {
             video.currentTime = Number(b.dataset.at);
             video.play().catch(() => {});
         }));
-        this.root.querySelector('.vsp-right').appendChild(el);
+        this.lightbox(el);
         let get = async () => {
             try {
                 return await this.blobUrl(path);
