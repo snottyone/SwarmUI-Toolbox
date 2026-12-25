@@ -3482,16 +3482,8 @@ class VSPanelUI {
             window.addEventListener('resize', () => this.big?.el === el && size()); // the browser's zoom changes its pixel size
         });
         this.root.appendChild(el);
-        // the whole screen (owner: "fullscreen ... that was a description of what it does"); leaving full screen (Esc) closes it
-        el.addEventListener('fullscreenchange', () => {
-            if (document.fullscreenElement === el) {
-                el.wasFull = true;
-            }
-            else if (el.wasFull && this.big?.el === el) {
-                this.closeBig();
-            }
-        });
-        el.requestFullscreen?.().catch(() => {}); // refused: it fills the window instead
+        // Not the browser's full screen: owner, "a lightbox as i understand is a floating windows with transparencies - LIKE THE ONE IN
+        // FUCKING SWARM". The picture floats over the panel, which shows through the grey around it, as in Swarm's own full view.
     }
 
     /** The picture to the left (-1) or right (1) of the one in the lightbox, among the pictures it was clicked in. */
@@ -3517,7 +3509,7 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         let big = this.big = { el, proj: this.proj, list: many ? list : null, at };
 
         let scale = 0, x = 0, y = 0; // scale 0 = not zoomed: fitted into the view
-        let fit = () => Math.min(view.clientWidth / img.naturalWidth, view.clientHeight / img.naturalHeight);
+        let fit = () => 0.94 * Math.min(view.clientWidth / img.naturalWidth, view.clientHeight / img.naturalHeight); // floats: the panel shows around it
         let place = () => {
             if (!img.naturalWidth || !view.clientWidth) {
                 return;
