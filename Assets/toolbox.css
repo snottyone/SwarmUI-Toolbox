@@ -105,6 +105,11 @@
 .toolbox-pairs td:nth-child(5) {
     width: 2rem;
 }
+/* the variables table: On, variable, text, opposite, text, either one, remove */
+.toolbox-pairs.toolbox-vars td:nth-child(1) { width: 1.6rem; text-align: center; }
+.toolbox-pairs.toolbox-vars td:nth-child(2), .toolbox-pairs.toolbox-vars td:nth-child(4), .toolbox-pairs.toolbox-vars td:nth-child(6) { width: 5.5rem; }
+.toolbox-pairs.toolbox-vars td:nth-child(3), .toolbox-pairs.toolbox-vars td:nth-child(5) { width: auto; }
+.toolbox-pairs.toolbox-vars td:nth-child(7) { width: 2rem; }
 
 /* Autocomplete editor: moved by its title bar, resized from its corner (both remembered) */
 .toolbox-movable-dialog {

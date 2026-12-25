@@ -71,6 +71,8 @@ public class Toolbox : Extension
         API.RegisterAPICall(ToolboxSaveSettings, true, PermSettings);
         API.RegisterAPICall(ToolboxGetAutocomplete, false, PermAutocomplete);
         API.RegisterAPICall(ToolboxSaveAutocomplete, true, PermAutocomplete);
+        API.RegisterAPICall(ToolboxGetColours, false, PermUse);
+        API.RegisterAPICall(ToolboxSaveColours, true, PermSettings);
         PicBox.Register();
         ScriptFiles.Add("Assets/picbox.js");
         ScriptFiles.Add("Assets/dlname.js");
@@ -84,10 +86,18 @@ public class Toolbox : Extension
         HookVariables();
     }
 
-    /// <summary>Reads colours.txt from the extension folder.</summary>
+    /// <summary>The colour list that comes with the extension (colours.txt in its folder); set when the extension starts.</summary>
+    public static string ShippedColoursPath = "colours.txt";
+
+    /// <summary>One write of the colour list at a time.</summary>
+    public static readonly object ColoursLock = new();
+
+    /// <summary>Reads the colours: the user's own list when there is one (owner 2026-12-25: "we also give them the color variable with no
+    /// option to define them, that won't work"), else colours.txt from the extension folder.</summary>
     public void LoadColours()
     {
-        string path = Path.Combine(FilePath, "colours.txt");
+        ShippedColoursPath = Path.Combine(FilePath, "colours.txt");
+        string path = File.Exists(UserColoursPath) ? UserColoursPath : ShippedColoursPath;
         try
         {
             Colours = ColourList.Parse(File.ReadAllLines(path));
@@ -120,24 +130,41 @@ public class Toolbox : Extension
 
     /// <summary>When the name is one of the toolbox variables, fills all of them for this image (only those the prompt hasn't set).
     /// One roll per image from the image's wildcard seed: the prompt and the negative prompt get the same values, and reusing the image's
-    /// parameters gives the same values again. Pairs are rolled first (in list order), then the colours.</summary>
+    /// parameters gives the same values again. Pairs are rolled first (in list order), then the colours.
+    /// A pair's third variable (owner 2026-12-25: "&lt;var:dir&gt; for either just one ..., or for a third, independently randomized") is rolled by
+    /// itself. Rolls that did not exist before 2026-12-25 (the third variable, rows made since then) each come from a sequence of their own, so
+    /// that the older rows and the colours of an old picture's parameters come out as they did. Capitals in the name do not count.</summary>
     public static void FillVariables(T2IPromptHandling.PromptTagContext context, string name)
     {
         ToolboxSettings settings = ToolboxSettings.Get();
-        bool isPair = settings.PairsOn && settings.Pairs.Any(p => p.NameA == name || p.NameB == name);
-        bool isColour = settings.ColoursOn && (name == "c1" || name == "c2");
+        bool isPair = settings.PairsOn && settings.Pairs.Any(p => p.On && p.Has(name));
+        bool isColour = settings.ColoursOn && ColourNames.Contains(name, StringComparer.OrdinalIgnoreCase);
         if (!isPair && !isColour)
         {
             return;
         }
-        Random random = new(unchecked(context.Input.GetWildcardSeed() + SeedOffset));
+        int seed = unchecked((int)context.Input.GetWildcardSeed() + SeedOffset);
+        Random random = new(seed);
+        List<string> filled = [];
         if (settings.PairsOn)
         {
             foreach (VarPair pair in settings.Pairs)
             {
-                bool swap = random.Next(2) == 1;
+                // a row that is switched off still takes its roll: switching a row must not change what the other rows and the colours get
+                bool swap = (pair.Own ? new Random(unchecked(seed + StableHash("pair:" + pair.NameA))) : random).Next(2) == 1;
+                bool second = new Random(unchecked(seed + StableHash("either:" + pair.NameA))).Next(2) == 1;
+                if (!pair.On)
+                {
+                    continue;
+                }
                 context.Variables.TryAdd(pair.NameA, swap ? pair.TextB : pair.TextA);
                 context.Variables.TryAdd(pair.NameB, swap ? pair.TextA : pair.TextB);
+                filled.AddRange([pair.NameA, pair.NameB]);
+                if (pair.NameC.Length > 0)
+                {
+                    context.Variables.TryAdd(pair.NameC, second ? pair.TextB : pair.TextA);
+                    filled.Add(pair.NameC);
+                }
             }
         }
         if (settings.ColoursOn && Colours.Count > 0)
@@ -145,6 +172,79 @@ public class Toolbox : Extension
             (string c1, string c2) = ColourList.Pick(Colours, random);
             context.Variables.TryAdd("c1", c1);
             context.Variables.TryAdd("c2", c2);
+            filled.AddRange(ColourNames);
+        }
+        // written with other capitals (<var:Dir>): the same value under the name as it was typed, Swarm looks it up exactly
+        if (!context.Variables.ContainsKey(name) && filled.FirstOrDefault(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)) is string known
+            && context.Variables.TryGetValue(known, out string value))
+        {
+            context.Variables.TryAdd(name, value);
+        }
+    }
+
+    /// <summary>The colour variables.</summary>
+    public static readonly string[] ColourNames = ["c1", "c2"];
+
+    /// <summary>The same number for the same text on every start of Swarm (string.GetHashCode is not).</summary>
+    public static int StableHash(string text)
+    {
+        unchecked
+        {
+            uint hash = 2166136261;
+            foreach (char c in text)
+            {
+                hash = (hash ^ c) * 16777619;
+            }
+            return (int)hash;
+        }
+    }
+
+    /// <summary>The user's own colour list, beside the setup file: an update of the extension does not touch it.</summary>
+    public static string UserColoursPath => Utilities.CombinePathWithAbsolute(Program.DataDir, "Toolbox_colours.txt");
+
+    /// <summary>API route: the colour list for the editor - the user's own, or the one that comes with the extension while there is none.</summary>
+    [API.APIDescription("Returns the colour list of <var:c1> and <var:c2>.", "\"path\": \"...\", \"text\": \"...\", \"own\": true")]
+    public static async Task<JObject> ToolboxGetColours(Session session)
+    {
+        bool own = File.Exists(UserColoursPath);
+        string path = own ? UserColoursPath : ShippedColoursPath;
+        try
+        {
+            return new JObject() { ["path"] = Path.GetFullPath(UserColoursPath), ["text"] = File.ReadAllText(path), ["own"] = own };
+        }
+        catch (Exception ex)
+        {
+            return new JObject() { ["error"] = $"Toolbox: could not read {path}: {ex.Message}" };
+        }
+    }
+
+    /// <summary>API route: saves the user's colour list and uses it at once. A list without one usable line is not saved.</summary>
+    [API.APIDescription("Saves the user's colour list of <var:c1> and <var:c2>.", "\"success\": true, \"count\": 12")]
+    public static async Task<JObject> ToolboxSaveColours(Session session,
+        [API.APIParameter("The whole new text of the list.")] string text)
+    {
+        string[] lines = (text ?? "").Replace("\r\n", "\n").Split('\n');
+        List<ColourEntry> colours = ColourList.Parse(lines);
+        if (colours.Count == 0)
+        {
+            return new JObject() { ["error"] = "Toolbox: not saved - no line of the list is usable. A line looks like: Red: combines with white, black, gold." };
+        }
+        string path = UserColoursPath;
+        try
+        {
+            lock (ColoursLock)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
+                string temp = path + ".toolbox.tmp";
+                File.WriteAllText(temp, string.Join(Environment.NewLine, lines), new UTF8Encoding(false));
+                File.Move(temp, path, true);
+                Colours = colours;
+            }
+            return new JObject() { ["success"] = true, ["count"] = colours.Count };
+        }
+        catch (Exception ex)
+        {
+            return new JObject() { ["error"] = $"Toolbox: could not write {path}: {ex.Message}" };
         }
     }
 
@@ -280,6 +380,30 @@ public class VarPair
 
     /// <summary>Second text.</summary>
     public string TextB = "";
+
+    /// <summary>Third variable name, or empty: one of the two texts, rolled by itself (not tied to the order of the other two).</summary>
+    public string NameC = "";
+
+    /// <summary>The row is in use (owner 2026-12-25: "put a checkbox in each row to let ppl disable").</summary>
+    public bool On = true;
+
+    /// <summary>The row rolls from a sequence of its own. False for rows from before 2026-12-25: they keep rolling one after the other, with
+    /// the colours after them, so that an old picture's parameters give what they gave.</summary>
+    public bool Own = false;
+
+    /// <summary>Is this one of the row's variable names? Capitals do not count.</summary>
+    public bool Has(string name)
+    {
+        return NameA.Equals(name, StringComparison.OrdinalIgnoreCase) || NameB.Equals(name, StringComparison.OrdinalIgnoreCase)
+            || (NameC.Length > 0 && NameC.Equals(name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The row every setup gets: a random direction, its opposite, and a third direction rolled by itself (owner 2026-12-25:
+    /// "&lt;var:LR&gt; and &lt;var:RL&gt; for random and opposite and &lt;var:dir&gt; for either just one ..., or for a third").</summary>
+    public static VarPair DirectionPreset()
+    {
+        return new() { NameA = "LR", TextA = "on the left side", NameB = "RL", TextB = "on the right side", NameC = "dir", Own = true };
+    }
 }
 
 /// <summary>A pic box status label: its word and colour.</summary>
@@ -336,7 +460,32 @@ public class ToolboxSettings
     public bool ColoursOn = true;
 
     /// <summary>The pairs.</summary>
-    public List<VarPair> Pairs = [new VarPair() { NameA = "L", TextA = "on the left side", NameB = "R", TextB = "on the right side" }];
+    public List<VarPair> Pairs = [VarPair.DirectionPreset()];
+
+    /// <summary>Which preset rows this setup has been given: 0 = a setup file from before the LR / RL / dir row. A setup file without this
+    /// number gets the row added once (AddPresets); rows that are there are never changed.</summary>
+    public int Presets = 0;
+
+    /// <summary>The newest preset set.</summary>
+    public const int CurrentPresets = 1;
+
+    /// <summary>Adds the preset rows this setup has not been given yet.</summary>
+    public void AddPresets()
+    {
+        if (Presets < 1)
+        {
+            VarPair preset = VarPair.DirectionPreset();
+            if (Pairs.Any(p => p.Has(preset.NameA) || p.Has(preset.NameB) || p.Has(preset.NameC)))
+            {
+                Logs.Info($"Toolbox: the preset row {preset.NameA} / {preset.NameB} / {preset.NameC} was not added to the setup, a row there already uses one of these names.");
+            }
+            else
+            {
+                Pairs.Add(preset);
+            }
+        }
+        Presets = CurrentPresets;
+    }
 
     /// <summary>Pic box status labels (starting set, changed in Setup).</summary>
     public List<PicBoxLabel> PicBoxLabels = [new() { Word = "to do", Colour = "#2f5f9e" }, new() { Word = "hard", Colour = "#9a6a1c" }, new() { Word = "done", Colour = "#3d7a2e" }];
@@ -370,21 +519,36 @@ public class ToolboxSettings
             {
                 return Cached;
             }
-            ToolboxSettings loaded = new();
+            ToolboxSettings loaded = new() { Presets = CurrentPresets };
+            bool fromFile = false;
             try
             {
                 if (File.Exists(FilePath))
                 {
-                    loaded = JsonConvert.DeserializeObject<ToolboxSettings>(File.ReadAllText(FilePath), JsonSettings) ?? new();
+                    loaded = JsonConvert.DeserializeObject<ToolboxSettings>(File.ReadAllText(FilePath), JsonSettings) ?? new() { Presets = CurrentPresets };
+                    fromFile = true;
                 }
             }
             catch (Exception ex)
             {
                 Logs.Error($"Toolbox: could not read {FilePath}, using defaults: {ex.Message}");
-                loaded = new();
+                loaded = new() { Presets = CurrentPresets };
             }
             loaded.Normalize();
             Cached = loaded;
+            // a setup from before a preset row existed gets it once; a file that could not be read is left as it is
+            if (fromFile && loaded.Presets < CurrentPresets)
+            {
+                loaded.AddPresets();
+                try
+                {
+                    loaded.Save();
+                }
+                catch (Exception ex)
+                {
+                    Logs.Error($"Toolbox: the new preset row is in use, but could not be saved to {FilePath}: {ex.Message}");
+                }
+            }
             return loaded;
         }
     }
@@ -404,6 +568,7 @@ public class ToolboxSettings
             StopRestore = json.Value<bool?>("stop_restore") ?? true,
             PairsOn = json.Value<bool?>("pairs_on") ?? true,
             ColoursOn = json.Value<bool?>("colours_on") ?? true,
+            Presets = CurrentPresets, // the setup the browser got had them already
             Pairs = []
         };
         if (json["picbox_labels"] is JArray labels)
@@ -423,7 +588,10 @@ public class ToolboxSettings
                     NameA = $"{pair["name_a"]}",
                     TextA = $"{pair["text_a"]}",
                     NameB = $"{pair["name_b"]}",
-                    TextB = $"{pair["text_b"]}"
+                    TextB = $"{pair["text_b"]}",
+                    NameC = $"{pair["name_c"]}",
+                    On = (bool?)pair["on"] ?? true,
+                    Own = (bool?)pair["own"] ?? false
                 });
             }
         }
@@ -441,8 +609,9 @@ public class ToolboxSettings
             pair.NameB = (pair.NameB ?? "").Trim();
             pair.TextA = (pair.TextA ?? "").Trim();
             pair.TextB = (pair.TextB ?? "").Trim();
+            pair.NameC = (pair.NameC ?? "").Trim();
         }
-        Pairs = [.. Pairs.Where(p => p.NameA.Length + p.NameB.Length + p.TextA.Length + p.TextB.Length > 0)];
+        Pairs = [.. Pairs.Where(p => p.NameA.Length + p.NameB.Length + p.TextA.Length + p.TextB.Length + p.NameC.Length > 0)];
         PicBoxLabels ??= [];
         foreach (PicBoxLabel label in PicBoxLabels)
         {
@@ -474,26 +643,30 @@ public class ToolboxSettings
                 return $"Toolbox: the colour of '{label.Word}' must look like #2f5f9e.";
             }
         }
-        HashSet<string> names = [];
+        HashSet<string> names = new(StringComparer.OrdinalIgnoreCase); // capitals do not count when a variable is looked up
         foreach (VarPair pair in Pairs)
         {
-            foreach (string name in new[] { pair.NameA, pair.NameB })
+            foreach (string name in new[] { pair.NameA, pair.NameB, pair.NameC })
             {
                 if (name.Length == 0)
                 {
-                    return "Toolbox: every pair needs both variable names.";
+                    if (ReferenceEquals(name, pair.NameC))
+                    {
+                        continue; // the third variable is optional
+                    }
+                    return "Toolbox: every pair needs its first two variable names.";
                 }
                 if (name.IndexOfAny(['<', '>', ':', '[', ']', ',']) >= 0)
                 {
                     return $"Toolbox: the variable name '{name}' can't contain < > : [ ] or a comma.";
                 }
-                if (name == "c1" || name == "c2")
+                if (Toolbox.ColourNames.Contains(name, StringComparer.OrdinalIgnoreCase))
                 {
                     return $"Toolbox: '{name}' is the colour variable - pick another name for the pair.";
                 }
                 if (!names.Add(name))
                 {
-                    return $"Toolbox: the variable name '{name}' is used twice.";
+                    return $"Toolbox: the variable name '{name}' is used twice (capitals do not count).";
                 }
             }
         }
@@ -529,7 +702,7 @@ public class ToolboxSettings
             ["stop_restore"] = StopRestore,
             ["pairs_on"] = PairsOn,
             ["colours_on"] = ColoursOn,
-            ["pairs"] = new JArray(Pairs.Select(p => new JObject() { ["name_a"] = p.NameA, ["text_a"] = p.TextA, ["name_b"] = p.NameB, ["text_b"] = p.TextB })),
+            ["pairs"] = new JArray(Pairs.Select(p => new JObject() { ["name_a"] = p.NameA, ["text_a"] = p.TextA, ["name_b"] = p.NameB, ["text_b"] = p.TextB, ["name_c"] = p.NameC, ["on"] = p.On, ["own"] = p.Own })),
             ["picbox_labels"] = new JArray(PicBoxLabels.Select(l => new JObject() { ["word"] = l.Word, ["colour"] = l.Colour })),
             ["model_nicks"] = new JArray(ModelNicks.Select(n => new JObject() { ["model"] = n.Model, ["nick"] = n.Nick }))
         };

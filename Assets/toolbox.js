@@ -81,7 +81,7 @@ class ToolboxUI {
                 genTabLayout.reapplyPositions();
             }
         }
-        document.body.insertAdjacentHTML('beforeend', this.setupModalHtml() + this.autocompleteModalHtml());
+        document.body.insertAdjacentHTML('beforeend', this.setupModalHtml() + this.autocompleteModalHtml() + this.coloursModalHtml());
         for (let tabButton of document.querySelectorAll('#toolbox_setup_modal .toolbox-setup-tab')) {
             tabButton.addEventListener('click', e => {
                 e.preventDefault();
@@ -105,7 +105,21 @@ class ToolboxUI {
         });
         getRequiredElementById('toolbox_setup_save').addEventListener('click', () => this.saveSetup());
         getRequiredElementById('toolbox_setup_cancel').addEventListener('click', () => $('#toolbox_setup_modal').modal('hide'));
-        getRequiredElementById('toolbox_pair_add').addEventListener('click', () => this.addPairRow({ name_a: '', text_a: '', name_b: '', text_b: '' }));
+        getRequiredElementById('toolbox_pair_add').addEventListener('click', () => this.addPairRow({ name_a: '', text_a: '', name_b: '', text_b: '', name_c: '', on: true, own: true }));
+        getRequiredElementById('toolbox_colours_button').addEventListener('click', () => {
+            this.setupAside = true;
+            $('#toolbox_setup_modal').modal('hide');
+            this.openColours();
+        });
+        $('#toolbox_col_modal').on('hidden.bs.modal', () => {
+            if (this.setupAside) {
+                this.setupAside = false;
+                $('#toolbox_setup_modal').modal('show');
+            }
+        });
+        getRequiredElementById('toolbox_col_save').addEventListener('click', () => this.saveColours());
+        getRequiredElementById('toolbox_col_cancel').addEventListener('click', () => $('#toolbox_col_modal').modal('hide'));
+        this.hookMovableBox('toolbox_col_modal', 'toolbox_col_box');
         getRequiredElementById('toolbox_label_add').addEventListener('click', () => this.addSimpleRow('toolbox_labels_body', { word: '', colour: '#555555' }, ['word', 'colour']));
         getRequiredElementById('toolbox_nick_add').addEventListener('click', () => this.addSimpleRow('toolbox_nicks_body', { model: '', nick: '' }, ['model', 'nick']));
         getRequiredElementById('toolbox_ac_save').addEventListener('click', () => this.saveAutocomplete());
@@ -145,10 +159,11 @@ class ToolboxUI {
                 ${row('toolbox_prompt_edit_on', '&#x270E; edit button in the negative prompt box', 'The negative box becomes an edit box; the button or Ctrl+Enter ends it and the negative prompt comes back. Images keep the negative prompt while you edit.')}
                 <div class="toolbox-sub">${row('toolbox_prompt_edit_copy', 'Edit starts with a copy of the prompt', 'Off: the edit box starts empty.')}</div>
                 ${row('toolbox_bracket_check_on', 'Red frame around the prompt box while &lt; and &gt; don\'t match', 'With a missing &gt; Swarm fills in no wildcards from there on and says nothing: the model gets the tags as text.')}
-                ${row('toolbox_colours_on', 'Colours: &lt;var:c1&gt; a main colour, &lt;var:c2&gt; a colour that goes with it', 'Picked per image from the colour list (colours.txt in the extension folder).')}
-                ${row('toolbox_pairs_on', 'Pairs: two variables get the two texts in random order, per image', 'Eg &lt;var:L&gt; and &lt;var:R&gt;: one gets the first text, the other the second, or the other way round.')}
-                <table class="toolbox-pairs">
-                    <thead><tr><th>Variable</th><th>Text</th><th>Variable</th><th>Text</th><th></th></tr></thead>
+                ${row('toolbox_colours_on', 'Colours: &lt;var:c1&gt; a main colour, &lt;var:c2&gt; a colour that goes with it', 'Picked per image from the colour list.')}
+                <div class="toolbox-sub"><button class="basic-button" id="toolbox_colours_button" title="The main colours and the colours that go with each. Your list is kept beside the Toolbox setup, an update of the extension does not touch it.">Edit colour list</button></div>
+                ${row('toolbox_pairs_on', 'Pairs: two variables get the two texts in random order, per image', 'Eg &lt;var:LR&gt; and &lt;var:RL&gt;: one gets the first text, the other the second, or the other way round. &lt;var:dir&gt; gets one of the two texts, rolled by itself. Capitals in a name do not count.')}
+                <table class="toolbox-pairs toolbox-vars">
+                    <thead><tr><th title="The row is in use">On</th><th>Variable</th><th>Text</th><th>Variable</th><th>Text</th><th title="Optional: a third variable that gets one of the two texts, rolled by itself">Either one</th><th></th></tr></thead>
                     <tbody id="toolbox_pairs_body"></tbody>
                 </table>
                 <button class="basic-button" id="toolbox_pair_add">Add pair</button>
@@ -193,14 +208,64 @@ class ToolboxUI {
         </div></div></div>`;
     }
 
+    /** Markup of the colour list editor popup (owner 2026-12-25: "we also give them the color variable with no option to define them, that
+     * won't work"): as the autocomplete editor, with a size and place of its own. */
+    coloursModalHtml() {
+        return `<div class="modal" tabindex="-1" role="dialog" id="toolbox_col_modal"><div class="modal-dialog toolbox-movable-dialog" role="document"><div class="modal-content toolbox-movable-content">
+            <div class="modal-header toolbox-drag"><h5 class="modal-title">Edit Colour List</h5></div>
+            <div class="modal-body toolbox-movable-body">
+                <div class="toolbox-hint">One main colour per line: <b>Name: combines with a, b, c.</b> &lt;var:c1&gt; is a random main colour, &lt;var:c2&gt; one of its "combines with" colours. Lines starting with # are skipped.</div>
+                <div class="toolbox-hint" id="toolbox_col_path"></div>
+                <textarea id="toolbox_col_text" class="auto-text auto-text-block toolbox-ac-text" spellcheck="false"></textarea>
+            </div>
+            <div class="modal-footer">
+                <span class="modal_error_bottom" id="toolbox_col_error"></span>
+                <button type="button" class="btn btn-primary basic-button" id="toolbox_col_save">Save</button>
+                <button type="button" class="btn btn-secondary basic-button" id="toolbox_col_cancel">Cancel</button>
+            </div>
+        </div></div></div>`;
+    }
+
+    /** Opens the colour list editor: the user's own list, or the one that comes with the extension while there is none. */
+    openColours() {
+        genericRequest('ToolboxGetColours', {}, data => {
+            getRequiredElementById('toolbox_col_path').textContent = data.own ? data.path : `The list that comes with the Toolbox. Save keeps yours as ${data.path}`;
+            getRequiredElementById('toolbox_col_text').value = data.text;
+            getRequiredElementById('toolbox_col_error').textContent = '';
+            this.placeMovableBox('toolbox_col_modal', 'toolbox_col_box');
+            $('#toolbox_col_modal').modal('show');
+        }, 0, e => {
+            showError(e);
+            if (this.setupAside) {
+                this.setupAside = false;
+                $('#toolbox_setup_modal').modal('show');
+            }
+        });
+    }
+
+    /** Saves the colour list; it is in use from the next image on. */
+    saveColours() {
+        let error = getRequiredElementById('toolbox_col_error');
+        error.textContent = 'saving...';
+        genericRequest('ToolboxSaveColours', { text: getRequiredElementById('toolbox_col_text').value }, () => {
+            error.textContent = '';
+            $('#toolbox_col_modal').modal('hide');
+        }, 0, e => {
+            error.textContent = e;
+        });
+    }
+
     /** One row of the pairs table. */
     addPairRow(pair) {
         let tr = document.createElement('tr');
-        tr.innerHTML = `<td><input type="text" class="auto-text toolbox-pair-name" data-field="name_a" value="${ToolboxUI.esc(pair.name_a)}" spellcheck="false"></td>
+        tr.dataset.own = pair.own ? '1' : ''; // kept as it came: a row from before 2026-12-25 keeps rolling as it did
+        tr.innerHTML = `<td><input type="checkbox" data-field="on" title="This row is in use"${pair.on === false ? '' : ' checked'}></td>
+            <td><input type="text" class="auto-text toolbox-pair-name" data-field="name_a" value="${ToolboxUI.esc(pair.name_a)}" spellcheck="false"></td>
             <td><input type="text" class="auto-text" data-field="text_a" value="${ToolboxUI.esc(pair.text_a)}" spellcheck="false"></td>
             <td><input type="text" class="auto-text toolbox-pair-name" data-field="name_b" value="${ToolboxUI.esc(pair.name_b)}" spellcheck="false"></td>
             <td><input type="text" class="auto-text" data-field="text_b" value="${ToolboxUI.esc(pair.text_b)}" spellcheck="false"></td>
-            <td><button class="basic-button toolbox-pair-remove" title="Remove this pair">&times;</button></td>`;
+            <td><input type="text" class="auto-text toolbox-pair-name" data-field="name_c" value="${ToolboxUI.esc(pair.name_c || '')}" spellcheck="false" title="Optional: a third variable that gets one of the two texts, rolled by itself. Alone it is one random pick; beside the other two it does not follow their order."></td>
+            <td><button class="basic-button toolbox-pair-remove" title="Remove this row">&times;</button></td>`;
         tr.querySelector('.toolbox-pair-remove').addEventListener('click', () => tr.remove());
         getRequiredElementById('toolbox_pairs_body').appendChild(tr);
     }
@@ -264,9 +329,9 @@ class ToolboxUI {
     saveSetup() {
         let pairs = [];
         for (let tr of getRequiredElementById('toolbox_pairs_body').querySelectorAll('tr')) {
-            let pair = {};
+            let pair = { own: tr.dataset.own == '1' };
             for (let input of tr.querySelectorAll('input')) {
-                pair[input.dataset.field] = input.value;
+                pair[input.dataset.field] = input.type == 'checkbox' ? input.checked : input.value;
             }
             pairs.push(pair);
         }
@@ -907,8 +972,8 @@ class ToolboxUI {
         }
         let names = [];
         if (this.settings.pairs_on) {
-            for (let pair of this.settings.pairs) {
-                names.push(pair.name_a, pair.name_b);
+            for (let pair of this.settings.pairs.filter(p => p.on !== false)) {
+                names.push(pair.name_a, pair.name_b, pair.name_c);
             }
         }
         if (this.settings.colours_on) {
