@@ -583,7 +583,7 @@ class VSPanelUI {
         if (!(move || '').trim()) {
             return '';
         }
-        of = (of || '').trim().replace(/\.+$/, ''); // the sentence gets its own dot
+        of = (of || '').replace(/\s*\n\s*/g, ' ').trim().replace(/\.+$/, ''); // the sentence gets its own dot; a line break typed in the box is a blank in the sentence
         return ['The camera', move.trim(), ...[of, amplitude, speed].map(p => (p || '').trim()).filter(p => p)].join(' ') + '.';
     }
 
@@ -2395,7 +2395,8 @@ class VSPanelUI {
         if (fl.kind == 'camera') {
             let pick = (key, list) => `<select data-val="${key}">${this.opts(['', ...list, { v: '\u0001', l: 'type own…' }], vals[key] ?? '')}</select>`;
             return `<div class="vsp-f full"><label>Camera</label><div class="vsp-camera3">${pick('camera', this.choices.camera || [])}${pick('amplitude', this.choices.amplitude || [])}${pick('speed', this.choices.speed || [])}</div>`
-                + `<input type="text" data-val="camera_of" style="margin-top:6px" value="${this.esc(vals.camera_of || '')}" placeholder="${vals.camera ? "of what / on what: of the woman's face" : 'of what / on what (pick a camera first)'}"${vals.camera ? '' : ' disabled'}></div>`;
+                // owner 2026-12-25: "and that box is still not resizable" - a text box like Kept/Sound, its height kept per clip
+                + `<textarea rows="2" data-val="camera_of" data-box="${clipId}:camera_of" style="margin-top:6px" placeholder="${vals.camera ? "of what / on what: of the woman's face" : 'of what / on what (pick a camera first)'}"${vals.camera ? '' : ' disabled'}>${this.esc(vals.camera_of || '')}</textarea></div>`;
         }
         let value = fl.project ? (this.proj.project_fields[fl.name] ?? fl.def) : (vals[fl.name] ?? fl.def);
         let label = fl.name[0].toUpperCase() + fl.name.substring(1) + (fl.project ? ' (project)' : '');
