@@ -22,7 +22,7 @@ class VSPanelUI {
             ['16:9', '16:9 (Standard Widescreen)', 672, 384], ['21:9', '21:9 (Ultra-Widescreen)', 768, 320], ['3:4', '3:4', 448, 576], ['2:3', '2:3 (Semi-tall)', 416, 608],
             ['5:8', '5:8', 384, 608], ['9:16', '9:16 (Tall)', 384, 672], ['9:21', '9:21 (Ultra-Tall)', 320, 768]].map(([id, label, w, h]) => ({ id, label, w, h }));
         this.outMode = null; // the Aspect Ratio picked in this session, as VideoStages keeps it (else worked out from the size)
-        this.DEFAULT_MODEL ='MiniMax/MiniMax_H3_pruned_fp8_scaled_-_fl2va_pruned_fp8_scaled.safetensors';
+        this.DEFAULT_MODEL = 'MiniMax/minimax_h3_fl2va_pruned_int8_convrot.safetensors'; // the maker's own FL2VA file: a first clip starts with its picture, and that is FL2VA's task (owner 2026-12-25: "the one i SHOULD use")
         this.MARKER = /\{(@?)([A-Za-z_][A-Za-z0-9_]*)(?:=([^}]*))?\}/g;
         this.EMPTY = '\x00';
         this.FREED = '; the framing is not kept.'; // the end of next_clip's Kept line, see framingLine
@@ -1005,7 +1005,7 @@ class VSPanelUI {
 
     /** A new clip gets a MiniMax model: VideoStages' own default is Swarm's Model / Video Model field, else the first model of its
      * list (LTX/...). Owner 2026-12-22: "why would it choose an ltx model in the first place? it's a minimax builder" - the model of
-     * the clip before it when that is MiniMax, else MiniMax_H3_pruned_fp8_scaled (owner: "Yes, that one"). */
+     * the clip before it when that is MiniMax, else DEFAULT_MODEL. */
     minimaxModel(index) {
         this.editDoc(doc => {
             let clip = doc.clips[index];
