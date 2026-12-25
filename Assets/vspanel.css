@@ -1,6 +1,9 @@
 /* MoviePanel: full-page panel over Swarm that edits VideoStages (layout = mockup A, three columns). Everything scoped under #vsp. */
 #vsp { position: fixed; inset: 0; z-index: 1040; display: none; flex-direction: column; background: var(--background, #161616); color: var(--text, #E4E4E4); font-size: 14px; }
 #vsp.show { display: flex; }
+/* Swarm's error box sits at z-index 1000, under the panel (1040) and its popups (1050): every error opened behind the
+   open panel (owner 2026-12-25: "that popup pop perfectly BEHIND the panel"). While the panel is open it goes on top. */
+body:has(#vsp.show) #center_toast { z-index: 1060; }
 #vsp * { box-sizing: border-box; }
 #vsp .vsp-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--background-panel, #202020); border-bottom: 1px solid var(--light-border, #3f3f46); flex-wrap: wrap; }
 #vsp .vsp-title { font-weight: 700; font-size: 16px; margin-right: 6px; }
