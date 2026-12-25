@@ -2381,7 +2381,7 @@ class VSPanelUI {
 
     picsHtml() {
         return this.proj.pictures.map((p, i) => `<div class="vsp-pic" title="${this.esc(p)}"><img data-pic="${this.esc(p)}" alt=""><span class="vsp-x" data-delpic="${i}" title="Remove from the project">✕</span>`
-            + `<div>${this.esc(this.baseName(p))}</div></div>`).join('') || '<span class="vsp-hint">none yet - Pic Box "To panel", or Add…</span>';
+            + `<div>${this.esc(this.baseName(p))}</div></div>`).join('') || '<span class="vsp-hint">none yet - Pic box… below, or Add…</span>';
     }
 
     fieldInput(fl, f, clipId) {
@@ -3353,7 +3353,7 @@ class VSPanelUI {
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
             + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button>${doc.clips.length ? `<button class="vsp-btn" data-act="addcontinue" title="A new clip that goes on from Clip ${doc.clips.length - 1}, with everything of it: prompt, length, settings, LoRAs and picture. The join is set to continue.">+ Continue</button>` : ''}</div>`
             + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
-            + `<button class="vsp-btn small" data-act="addpics" style="margin-top:6px">Add…</button><div class="vsp-paste"><textarea rows="3" placeholder="Picture paths, one per line"></textarea><button class="vsp-btn small" data-act="addpaths">Add these</button></div></div>`
+            + `<button class="vsp-btn small" data-act="picbox" style="margin-top:6px" title="Pick pictures from the Pic box">Pic box…</button> <button class="vsp-btn small" data-act="addpics" style="margin-top:6px" title="Add pictures by their paths">Add…</button><div class="vsp-paste"><textarea rows="3" placeholder="Picture paths, one per line"></textarea><button class="vsp-btn small" data-act="addpaths">Add these</button></div></div>`
             + `<div class="vsp-grip" data-grip="left"></div>`
             + `<div class="vsp-col" style="width:${mid}px;flex:none">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel}</h3>${this.takesRow(clip, this.sel, doc)}<div class="vsp-own">${this.promptSection(clip, this.sel)}</div>${this.joinSection(clip, this.sel, doc)}` : '<div class="vsp-hint">Add a clip to start.</div>') + `</div>`
             + `<div class="vsp-grip" data-grip="mid"></div>`
@@ -3622,6 +3622,7 @@ class VSPanelUI {
             this.addClip(pick);
         }
         else if (act == 'addpics') this.root.querySelector('.vsp-paste').classList.toggle('show');
+        else if (act == 'picbox') this.fromPicBox();
         else if (act == 'addpaths') this.addPaths(this.root.querySelector('.vsp-paste textarea').value);
         if (act) {
             return;
@@ -3714,7 +3715,7 @@ class VSPanelUI {
 
     pickPicture(title = `Picture for Clip ${this.sel}`, onPick = path => this.setReference(this.sel, path)) {
         if (!this.proj.pictures.length) {
-            this.fail('MoviePanel: the project has no pictures yet (Pic Box "To panel", or Add… under Project pictures).');
+            this.fail('MoviePanel: the project has no pictures yet (Pic box… or Add… under Project pictures).');
             return;
         }
         let pop = this.popup(`<span style="font-weight:600">${this.esc(title)}</span>`,`<div class="pb">${this.proj.pictures.map((p, i) => `<div class="vsp-lcard" data-i="${i}"><img data-pic="${this.esc(p)}" style="object-fit:contain"><div>${this.esc(this.baseName(p))}</div></div>`).join('')}</div>`);
@@ -3726,6 +3727,72 @@ class VSPanelUI {
                 onPick(this.proj.pictures[parseInt(card.dataset.i)]);
             }
         });
+    }
+
+    /** "Pic box…" under Project pictures (owner 2026-12-25: "the picbox needs to be callable from the panel"): the pic box's pictures with
+     * its filter and label chips, newest first. A click adds a picture to the project pictures; the window stays open for more. */
+    async fromPicBox() {
+        let data;
+        try {
+            data = await this.request('PicBoxList', {});
+        }
+        catch (e) {
+            this.fail(`MoviePanel: the pic box could not be read: ${e.message}`);
+            return;
+        }
+        let items = data.items.slice().sort((a, b) => a.added < b.added ? 1 : a.added > b.added ? -1 : 0);
+        let labels = (typeof toolboxUI != 'undefined' && toolboxUI.settings?.picbox_labels) || [];
+        let box = typeof picBoxUI != 'undefined' ? picBoxUI : null;
+        let name = item => box ? box.picName(item) : this.baseName(item.path);
+        let nick = item => box ? box.nick(item.model) : item.model;
+        let state = { find: '', status: null };
+        let pop = this.popup(`<span style="font-weight:600;white-space:nowrap">Pic box</span><span class="vsp-soft" style="white-space:nowrap">click a picture to add it to the project pictures</span>`
+            + `<input type="text" class="vsp-pbfind" placeholder="Filter…" spellcheck="false"><span class="vsp-pbchips"></span>`, `<div class="pb"></div>`);
+        let has = item => this.proj.pictures.includes(this.localPath(item.path));
+        let draw = () => {
+            let chip = (text, value, colour) => `<span class="vsp-pbchip${state.status === value ? ' on' : ''}" data-status="${value === null ? '\u0001' : this.esc(value)}"`
+                + `${colour ? ` style="background:${this.esc(colour)};color:${PicBoxUI.textColour(colour)}"` : ''}>${this.esc(text)}</span>`;
+            pop.querySelector('.vsp-pbchips').innerHTML = chip(`All ${items.length}`, null) + labels.map(l => chip(`${l.word} ${items.filter(i => i.status == l.word).length}`, l.word, l.colour)).join('')
+                + chip(`no label ${items.filter(i => !i.status).length}`, '');
+            let find = state.find.trim().toLowerCase();
+            let shown = items.filter(item => (state.status === null || item.status == state.status)
+                && (!find || `${item.note} ${item.path} ${nick(item)} ${item.model} ${item.status}`.toLowerCase().includes(find)));
+            pop.querySelector('.pb').innerHTML = shown.map(item => {
+                let colour = labels.find(l => l.word == item.status)?.colour;
+                return `<div class="vsp-lcard${has(item) ? ' has' : ''}" data-path="${this.esc(item.path)}" title="${this.esc(item.path)}"><img alt="" style="object-fit:contain"><div>${this.esc(name(item))}`
+                    + `${item.status ? ` <span class="vsp-pblabel"${colour ? ` style="background:${this.esc(colour)};color:${PicBoxUI.textColour(colour)}"` : ''}>${this.esc(item.status)}</span>` : ''}`
+                    + `${item.note ? `<small>${this.esc(item.note)}</small>` : ''}<small class="vsp-pbin">in the project</small></div></div>`;
+            }).join('') || '<span class="vsp-hint">no pictures</span>';
+            for (let card of pop.querySelectorAll('.vsp-lcard')) {
+                let path = card.dataset.path, img = card.querySelector('img');
+                let set = src => src ? img.src = src : img.alt = 'file not found';
+                if (path in this.boxThumbs) {
+                    set(this.boxThumbs[path]);
+                }
+                else {
+                    this.request('PicBoxThumb', { path }).then(d => set(this.boxThumbs[path] = d.missing ? '' : d.image), e => img.alt = e.message);
+                }
+            }
+        };
+        this.boxThumbs = this.boxThumbs || {};
+        pop.querySelector('.vsp-pbfind').addEventListener('input', e => {
+            state.find = e.target.value;
+            draw();
+        });
+        pop.addEventListener('click', e => {
+            let chip = e.target.closest('[data-status]'), card = e.target.closest('.vsp-lcard');
+            if (chip) {
+                state.status = chip.dataset.status == '\u0001' ? null : chip.dataset.status;
+                draw();
+            }
+            else if (card && !card.classList.contains('has')) {
+                this.proj.pictures.push(this.localPath(card.dataset.path));
+                card.classList.add('has');
+                this.markDirty();
+                this.render(true);
+            }
+        });
+        draw();
     }
 
     async addPaths(text) {
