@@ -635,9 +635,14 @@ class PicBoxUI {
             span.appendChild(init);
             let reference = document.createElement('button');
             reference.className = 'basic-button picbox-init';
-            reference.textContent = 'To panel';
-            reference.title = 'Opens the MoviePanel and adds the picture to its project pictures; no clip changes. Only in an empty project it starts Clip 0 with it.';
-            reference.addEventListener('click', () => this.useAsReference(item));
+            let inPanel = () => typeof vsPanel != 'undefined' && vsPanel.hasPicture(item.path);
+            let label = () => reference.textContent = inPanel() ? 'In panel \u2713' : 'To panel';
+            label();
+            reference.title = 'Adds the picture to the MoviePanel\'s project pictures; no clip changes, and you stay here. Only in an empty project it starts Clip 0 with it.';
+            reference.addEventListener('click', async () => {
+                await this.useAsReference(item);
+                label();
+            });
             span.appendChild(reference);
             let copy = document.createElement('button');
             copy.className = 'basic-button';
@@ -822,8 +827,7 @@ class PicBoxUI {
     useAsReference(item) {
         // owner 2026-12-22: "it sends the pic and me to the now open panel with the pic there" - the MoviePanel's rule decides where it goes
         if (typeof vsPanel != 'undefined') {
-            vsPanel.useAsReference(item.path);
-            return;
+            return vsPanel.useAsReference(item.path);
         }
         let dataInput = document.getElementById('input_videostages');
         if (!dataInput) {

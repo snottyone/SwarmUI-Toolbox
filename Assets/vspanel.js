@@ -2158,8 +2158,14 @@ class VSPanelUI {
         }
     }
 
-    /** Pic Box 'To panel', until 2026-12-24 'Use as reference' (owner 2026-12-22: "it sends the pic and me to the now open panel with the pic there"). No project or an
-     * empty one: a new project, the picture in the project pictures AND as Clip 0's reference. A project open: the picture only joins the pictures. */
+    /** Is this picture among the project pictures? */
+    hasPicture(path) {
+        return this.proj.pictures.includes(this.localPath(path));
+    }
+
+    /** Pic Box 'To panel', until 2026-12-24 'Use as reference'. No project or an empty one: a new project, the picture in the project pictures AND
+     * as Clip 0's reference. A project open: the picture only joins the pictures. The panel is NOT opened (owner 2026-12-25: "another thing i
+     * didn't order / on add to panel, it switches to the panel / so adding THREE gets to be a chore"). */
     async useAsReference(path) {
         if (!this.dataInput()) {
             this.fail('Pic box: the page is still loading.');
@@ -2174,7 +2180,6 @@ class VSPanelUI {
             this.fail(`MoviePanel: VideoStages' data could not be read (${e.message}).`);
             return;
         }
-        this.open();
         if (doc.clips.length == 0 && this.proj.pictures.length == 0) {
             this.proj = this.freshProject();
             this.proj.pictures = [path];
