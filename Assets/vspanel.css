@@ -126,6 +126,9 @@
 #vsp .vsp-take:hover { border-color: var(--emphasis-soft, #665694); }
 #vsp .vsp-take.on { border-color: var(--emphasis, #7855e1); }
 #vsp .vsp-take.runs { color: #7fc8ff; }
+#vsp .vsp-take.film { background: #1d3323; }
+#vsp .vsp-take .vsp-infilm { display: block; margin-top: 3px; padding: 1px 0; border-radius: 4px; background: #2e9e53; color: #fff; font-size: 12px; font-weight: 700; }
+#vsp .vsp-take .vsp-infilm.off { visibility: hidden; }
 #vsp .vsp-take img, #vsp .vsp-take .noimg { width: 100%; height: 56px; object-fit: contain; background: #111; border-radius: 4px; display: block; margin-bottom: 2px; }
 #vsp .vsp-take.next .noimg { background: none; border: 1px dashed var(--light-border, #3f3f46); }
 #vsp .vsp-take small { color: var(--text-soft, #aaa); }
