@@ -3600,9 +3600,11 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
 
     onClick(e) {
         let t = e.target;
-        let fh = t.closest('.vsp-fold > .fh');
-        if (fh && !t.closest('button')) {
-            let fold = fh.parentElement;
+        // a section folds on its arrow alone (owner 2026-12-25: "i keep collapsing sections by clicking in the HUGE fulll
+        // width top line / arrow only")
+        let arrow = t.closest('.vsp-fold > .fh > .arrow');
+        if (arrow) {
+            let fh = arrow.parentElement, fold = fh.parentElement;
             let open = fold.classList.toggle('closed') == false;
             this.folds[fold.dataset.fold] = open;
             fh.querySelector('.arrow').textContent = open ? '▾' : '▸';
