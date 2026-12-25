@@ -309,6 +309,179 @@ Object.assign(VSPanelUI.prototype, {
         return true;
     },
 
+    // ---------- speech (owner 2026-12-25: "we have no bausteine for the H3 dialogue function"; a line is typed where it happens: "action text
+    // probably"). The project has a list of speakers. In Action a line is typed in a short form, S1 whispers: "words", and the clip's text
+    // gets H3's own form (MiniMax's guide 4.4): the speaker with the voice at the first line of the clip, the ID, the words alone in <d>.
+    // A clip keeps its own copy of the speakers its lines name (fields.speakers), so a kept version still shows the text it was made with
+    // after a speaker was changed. ----------
+
+    speechRe() {
+        return /\b(S\d+(?:\s*,\s*S\d+)*)\s+([^:"“”\n<>]{1,60}?)\s*:\s*["“]([^"“”\n]*)["”]/g;
+    },
+
+    /** The IDs that the short lines in a text name. */
+    speakerIds(text) {
+        return [...new Set([...`${text || ''}`.matchAll(this.speechRe())].flatMap(m => m[1].split(',').map(s => s.trim())))];
+    },
+
+    /** The clip's own copy of the speakers its lines name, taken from the project's list. A speaker without "who" cannot be written out. */
+    takeSpeakers(f) {
+        if (!f || f.template == this.RAW) {
+            return;
+        }
+        let own = {};
+        for (let id of this.speakerIds(f.values?.action)) {
+            let s = (this.proj.speakers || []).find(x => x.id == id);
+            if (s && (s.who || '').trim()) {
+                own[id] = { who: s.who.trim(), voice: (s.voice || '').trim(), language: (s.language || '').trim() };
+            }
+        }
+        if (Object.keys(own).length) {
+            f.speakers = own;
+        }
+        else {
+            delete f.speakers;
+        }
+    },
+
+    /** The speakers a clip's text is read with: its own copy first, then the project's list. */
+    speakersFor(f) {
+        let all = {};
+        (this.proj.speakers || []).filter(s => (s.who || '').trim()).forEach(s => all[s.id] = { who: s.who.trim(), voice: (s.voice || '').trim(), language: (s.language || '').trim() });
+        return Object.assign(all, f?.speakers || {});
+    },
+
+    /** IDs in the clip's lines that cannot be written out. */
+    unknownSpeakers(f) {
+        return f && f.template != this.RAW ? this.speakerIds(f.values?.action).filter(id => !f.speakers?.[id]) : [];
+    },
+
+    /** One speaker or several as H3 names them; full = with the voice. */
+    speakerName(list, full) {
+        return list.map((s, k) => s.who + (full[k] && s.voice ? ` with a ${s.voice} voice` : '')).join(' and ');
+    },
+
+    /** Short lines -> H3's form. A line whose speaker is not in 'speakers' stays as typed. */
+    speakText(text, speakers) {
+        if (!text || !speakers || !Object.keys(speakers).length) {
+            return text;
+        }
+        let said = new Set();
+        return text.replace(this.speechRe(), (all, ids, verb, words, offset) => {
+            let list = ids.split(',').map(s => s.trim()), who = list.map(id => speakers[id]);
+            if (who.some(s => !s)) {
+                return all;
+            }
+            let name = this.speakerName(who, list.map(id => !said.has(id)));
+            list.forEach(id => said.add(id));
+            let before = text.slice(0, offset);
+            if (!before.trim() || /[.!?]["”']?\s+$/.test(before) || /\n\s*$/.test(before)) {
+                name = name[0].toUpperCase() + name.slice(1);
+            }
+            let line = `<d>[${who[0].language || 'English'}] ${words.trim()}</d>`, id = `(${list.join(',')})`;
+            if (verb.trim().toLowerCase() == 'voiceover') {
+                return `${name} ${id} says in an off-screen voiceover: ${line} while ${this.speakerName(who, [])}'s lips remain completely closed.`;
+            }
+            return `${name} ${id} ${verb.trim()}: ${line}`;
+        });
+    },
+
+    /** H3's form -> the short lines, for every line that these speakers wrote. Anything else stays as it is. */
+    unspeakText(text, speakers) {
+        if (!text || !speakers || !text.includes('<d>')) {
+            return text;
+        }
+        let re = /\((S\d+(?:,S\d+)*)\) ([^:<>\n]{1,80}?): <d>\[([^\]\n]*)\] ([^<\n]*)<\/d>/g, out = '', last = 0, m;
+        while ((m = re.exec(text)) !== null) {
+            let list = m[1].split(','), who = list.map(id => speakers[id]);
+            let head = text.slice(last, m.index), end = re.lastIndex;
+            if (who.some(s => !s) || (who[0].language || 'English') != m[3]) {
+                continue;
+            }
+            // the name before the ID: with or without the voice, with a small or a capital first letter
+            let n = list.length, names = [];
+            for (let bits = 0; bits < 1 << n; bits++) {
+                names.push(this.speakerName(who, list.map((id, k) => !!(bits >> k & 1))) + ' ');
+            }
+            let name = names.sort((a, b) => b.length - a.length).find(x => head.toLowerCase().endsWith(x.toLowerCase()));
+            if (!name) {
+                continue;
+            }
+            let verb = m[2];
+            if (verb == 'says in an off-screen voiceover') {
+                let tail = ` while ${this.speakerName(who, [])}'s lips remain completely closed.`;
+                if (!text.startsWith(tail, end)) {
+                    continue;
+                }
+                verb = 'voiceover';
+                end += tail.length;
+            }
+            out += head.slice(0, head.length - name.length) + `${m[1]} ${verb}: "${m[4]}"`;
+            last = end;
+            re.lastIndex = end;
+        }
+        return out + text.slice(last);
+    },
+
+    /** The project's list of speakers was changed: every clip whose lines name a changed speaker gets the new text. A clip that shows a
+     * kept version becomes a [next] by that, as with any other change. */
+    speakersChanged() {
+        this.readDoc().clips.forEach((clip, i) => {
+            let f = this.proj.fields[clip.id];
+            if (!f || f.template == this.RAW) {
+                return;
+            }
+            let was = JSON.stringify(f.speakers || null);
+            this.takeSpeakers(f);
+            if (JSON.stringify(f.speakers || null) != was) {
+                this.writeClip(i);
+            }
+        });
+    },
+
+    addSpeaker() {
+        let list = this.proj.speakers ??= [];
+        let n = list.reduce((max, s) => Math.max(max, parseInt(s.id.slice(1)) || 0), 0) + 1; // never the ID of a deleted one: old lines would get the new voice
+        list.push({ id: `S${n}`, who: '', voice: '', language: 'English' });
+        this.markDirty();
+        this.render(true);
+    },
+
+    deleteSpeaker(id) {
+        let s = (this.proj.speakers || []).find(x => x.id == id);
+        if (!s || ((s.who || s.voice) && !confirm(`Delete speaker ${id}${s.who ? ` (${s.who})` : ''}? Lines by ${id} are then no longer written out for H3.`))) {
+            return;
+        }
+        this.proj.speakers = this.proj.speakers.filter(x => x.id != id);
+        this.speakersChanged();
+        this.markDirty();
+        this.render(true);
+    },
+
+    setSpeaker(id, key, value) {
+        let s = (this.proj.speakers || []).find(x => x.id == id);
+        if (!s || !['who', 'voice', 'language'].includes(key)) {
+            return;
+        }
+        s[key] = value.trim();
+        this.speakersChanged();
+        this.markDirty();
+        this.render(true);
+    },
+
+    /** The project's speakers, under the clip's prompt: they belong to the project, so they are the same list whichever clip is selected. */
+    speakersSection() {
+        let list = this.proj.speakers || [];
+        let rows = list.map(s => `<div class="vsp-spk"><b>${s.id}</b>`
+            + `<input type="text" data-spk="${s.id}:who" value="${this.esc(s.who)}" placeholder="who: the young woman" title="Who speaks, as H3 is to name them">`
+            + `<input type="text" data-spk="${s.id}:voice" value="${this.esc(s.voice)}" placeholder="voice: quiet, breathy" title="The voice in words (pitch, timbre, speed, accent). Written as: with a ... voice">`
+            + `<input type="text" data-spk="${s.id}:language" value="${this.esc(s.language)}" placeholder="English" title="The language of the lines">`
+            + `<span class="vsp-x" data-delspk="${s.id}" title="Delete speaker">✕</span></div>`).join('');
+        let inner = rows + `<button class="vsp-btn small" data-act="addspeaker" style="margin-top:4px">+ Add speaker</button>`
+            + `<div class="vsp-hint" style="margin-top:6px">A line is typed in Action, where it happens: S1 whispers: "the words". Any word before the colon works (says, shouts, moans); S1 voiceover: "..." is a voice from off screen, S1,S2 shout: "..." is both together.</div>`;
+        return this.fold('speakers', `Speakers · ${list.length} (project)`, list.map(s => `${s.id} ${s.who}`).join(', '), inner, false);
+    },
+
     // ---------- state ----------
 
     /** The clips that are in the film: up to the first skipped one. */
@@ -1594,6 +1767,7 @@ Object.assign(VSPanelUI.prototype, {
             t.drafts.push({ id, snap: null, from: old.from });
             t.view = id;
         }
+        this.takeSpeakers(made);
         this.proj.fields[clip.id] = made;
         this.writeClip(i);
         this.render(true);

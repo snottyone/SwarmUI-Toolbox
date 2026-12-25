@@ -110,7 +110,10 @@ class VSWorkflow {
                 bad('no text');
             }
             else {
-                let tag = body.match(/<(?!Picture \d+>)[^<>]+>/i);
+                // H3's own marks for speech stay: <d>...</d>, <scenetrans>, <cutoff> (MiniMax's guide 4.4)
+                let tag = body.match(/<(?!Picture \d+>|\/?d>|scenetrans>|cutoff>)[^<>]+>/i);
+                let line = body.match(/\b(S\d+(?:\s*,\s*S\d+)*)\s+[^:"“”\n<>]{1,60}?\s*:\s*["“]/);
+                if (line) bad(`a line by ${line[1]} is not written out for H3: ${line[1]} is not in the Speakers list (a clip without fields takes H3's own form)`);
                 if (tag) bad(`${tag[0]} in the text, ComfyUI does not know that`);
                 if (/[{}]|\/\/|\/\*/.test(body)) bad('{ }, // or /* in the text, ComfyUI would change the text there');
             }

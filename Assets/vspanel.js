@@ -114,7 +114,7 @@ class VSPanelUI {
     }
 
     freshProject() {
-        return { name: '', note: '', pictures: [], project_fields: {}, fields: {}, media: {}, starts: {}, seeds: {}, enabled: {}, approved: {}, dirty: false };
+        return { name: '', note: '', pictures: [], project_fields: {}, speakers: [], fields: {}, media: {}, starts: {}, seeds: {}, enabled: {}, approved: {}, dirty: false };
     }
 
     saveProj() {
@@ -617,6 +617,9 @@ class VSPanelUI {
         if (field.kind == 'camera') {
             return this.cameraText(vals.camera, vals.amplitude, vals.speed, vals.camera_of);
         }
+        if (field.name == 'action') {
+            return this.speakText(vals.action ?? field.def, f.speakers); // spoken lines in H3's form (vsclips.js, speech)
+        }
         return vals[field.name] ?? field.def;
     }
 
@@ -768,13 +771,27 @@ class VSPanelUI {
             }
             let forms = f.template == 'next_clip' ? (continued ? [this.CONTINUED, f.template] : [f.template, this.CONTINUED]) : [f.template];
             let vals = forms.map(t => this.readText(body, t)).find(v => v);
-            if (!vals || Object.keys(vals).every(k => `${f.values[k] ?? ''}` == vals[k])) {
+            if (!vals) {
                 return;
             }
-            Object.assign(f.values, vals);
-            this.markDirty();
+            // spoken lines go back into the field in their short form
+            let short = t => this.unspeakText(t, this.speakersFor(f));
+            if (vals.action !== undefined) {
+                vals.action = short(vals.action);
+            }
+            let typedShort = this.speakerIds(body).length > 0; // a short line typed into the text itself: written out below
+            if (Object.keys(vals).every(k => `${f.values[k] ?? ''}` == vals[k])) {
+                if (!typedShort) {
+                    return;
+                }
+            }
+            else {
+                Object.assign(f.values, vals);
+                this.markDirty();
+            }
+            this.takeSpeakers(f);
             // the same words with other blanks: the fields' own text takes its place, so nothing is marked as typed by hand
-            let own = this.renderClip(f, continued), flat = t => t.replace(/\s+/g, '');
+            let own = this.renderClip(f, continued), flat = t => short(t).replace(/\s+/g, '');
             if (own != body && flat(own) == flat(body)) {
                 this.setClipBody(i, own);
             }
@@ -1428,6 +1445,7 @@ class VSPanelUI {
             media: this.proj.media,
             pictures: pics,
             project_fields: this.proj.project_fields,
+            speakers: this.proj.speakers || [],
             film: this.proj.film || '',
             run: this.proj.run || null,
             takes: doc.clips.map(c => this.proj.takes?.[c.id] || null),
@@ -2209,7 +2227,7 @@ class VSPanelUI {
             }
             return c;
         });
-        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, perClip: file.per_clip === true, noSound: file.no_sound === true, pictures, project_fields: file.project_fields || {}, fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, seeds: {}, enabled: {}, approved: {}, run: null, line: [], dirty: false };
+        let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, perClip: file.per_clip === true, noSound: file.no_sound === true, pictures, project_fields: file.project_fields || {}, speakers: file.speakers || [], fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, seeds: {}, enabled: {}, approved: {}, run: null, line: [], dirty: false };
         try {
             if (file.videostages) {
                 let vs = file.videostages;
@@ -2573,6 +2591,10 @@ class VSPanelUI {
         else {
             let text = this.templates[f.template] || '';
             inner += `<div class="vsp-grid" style="margin-top:6px">${this.fieldsOf(text).map(fl => this.fieldInput(fl, f, clip.id)).join('')}</div>`;
+            let unknown = this.unknownSpeakers(f);
+            if (unknown.length) {
+                inner += `<div class="vsp-warn">${unknown.join(', ')}: not in the Speakers list below, or without "who" there. ${unknown.length == 1 ? 'Its' : 'Their'} lines are not written out for H3, and Make refuses the clip.</div>`;
+            }
             if (outside) {
                 inner += `<div class="vsp-warn">This clip's prompt has text that the fields cannot hold (lines or words outside the template). It is used as it stands here; the next change in a field above writes the fields' text over it.</div>`;
             }
@@ -3503,7 +3525,7 @@ class VSPanelUI {
             + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
             + `<button class="vsp-btn small" data-act="picbox" style="margin-top:6px" title="Pick pictures from the Pic box">Pic box…</button> <button class="vsp-btn small" data-act="addpics" style="margin-top:6px" title="Add pictures by their paths">Add…</button><div class="vsp-paste"><textarea rows="3" placeholder="Picture paths, one per line"></textarea><button class="vsp-btn small" data-act="addpaths">Add these</button></div></div>`
             + `<div class="vsp-grip" data-grip="left"></div>`
-            + `<div class="vsp-col" style="width:${mid}px;flex:none">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel + 1}</h3>${this.takesRow(clip, this.sel, doc)}<div class="vsp-own">${this.promptSection(clip, this.sel)}</div>${this.joinSection(clip, this.sel, doc)}` : '<div class="vsp-hint">Add a clip to start.</div>') + `</div>`
+            + `<div class="vsp-col" style="width:${mid}px;flex:none">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel + 1}</h3>${this.takesRow(clip, this.sel, doc)}<div class="vsp-own">${this.promptSection(clip, this.sel)}</div>${this.speakersSection()}${this.joinSection(clip, this.sel, doc)}` : '<div class="vsp-hint">Add a clip to start.</div>') + `</div>`
             + `<div class="vsp-grip" data-grip="mid"></div>`
             + `<div class="vsp-right"><div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel + 1} settings</h3><div class="vsp-own">${this.clipSettings(clip, this.sel)}${this.stagesSection(clip, doc)}${this.refsSection(clip, this.sel, doc)}${this.otherSections(clip, this.sel, doc)}</div>` : '')
             + `<h3 class="vsp-colhead" style="margin-top:16px">For all clips</h3>${this.globalSections(doc)}</div></div></div>`;
@@ -3813,6 +3835,12 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         else if (act == 'addcontinue') {
             this.addContinued();
         }
+        else if (act == 'addspeaker') {
+            this.addSpeaker();
+        }
+        else if (t.closest('[data-delspk]')) {
+            this.deleteSpeaker(t.closest('[data-delspk]').dataset.delspk);
+        }
         else if (act == 'addclip') {
             let pick = this.root.querySelector('[data-nexttmpl]').value;
             this.nextTemplate = null;
@@ -4066,6 +4094,11 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
             this.changeOutput(t.dataset.out, t.value);
             return;
         }
+        if (t.dataset.spk) {
+            let [id, key] = t.dataset.spk.split(':');
+            this.setSpeaker(id, key, t.value);
+            return;
+        }
         let doc = this.readDoc();
         let clip = doc.clips[this.sel];
         if (!clip) {
@@ -4108,6 +4141,7 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         if (t.dataset.val !== undefined && f) {
             f.values = f.values || {};
             f.values[t.dataset.val] = t.value;
+            this.takeSpeakers(f);
             this.writeClip(this.sel);
             this.render(true);
             return;
