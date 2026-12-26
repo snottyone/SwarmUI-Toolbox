@@ -79,7 +79,7 @@ body:has(#vsp.show) #center_toast { z-index: 1060; }
 #vsp .vsp-x { color: #c77; cursor: pointer; text-align: center; }
 /* under Action: a spoken line and how it is written */
 #vsp .vsp-sayrow { display: flex; align-items: baseline; gap: 8px; margin-top: 2px; }
-#vsp .vsp-sayrow .vsp-btn { flex: none; }
+#vsp .vsp-saybtns { display: flex; flex-direction: column; gap: 4px; flex: none; }
 #vsp .vsp-say { display: grid; grid-template-columns: max-content 1fr; gap: 1px 10px; align-items: baseline; }
 #vsp .vsp-say b { font-weight: 500; }
 #vsp .vsp-say code { color: var(--text, #E4E4E4); font-size: 12px; user-select: text; }

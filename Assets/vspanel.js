@@ -439,9 +439,6 @@ class VSPanelUI {
         if (field.kind == 'camera') {
             return this.cameraText(vals.camera, vals.amplitude, vals.speed, vals.camera_of);
         }
-        if (field.name == 'action') {
-            return this.speakText(vals.action ?? field.def, f.speakers); // spoken lines in H3's form (vsclips.js, speech)
-        }
         return vals[field.name] ?? field.def;
     }
 
@@ -596,24 +593,13 @@ class VSPanelUI {
             if (!vals) {
                 return;
             }
-            // spoken lines go back into the field in their short form
-            let short = t => this.unspeakText(t, this.speakersFor(f));
-            if (vals.action !== undefined) {
-                vals.action = short(vals.action);
-            }
-            let typedShort = this.speakerIds(body).length > 0; // a short line typed into the text itself: written out below
             if (Object.keys(vals).every(k => `${f.values[k] ?? ''}` == vals[k])) {
-                if (!typedShort) {
-                    return;
-                }
+                return;
             }
-            else {
-                Object.assign(f.values, vals);
-                this.markDirty();
-            }
-            this.takeSpeakers(f);
+            Object.assign(f.values, vals);
+            this.markDirty();
             // the same words with other blanks: the fields' own text takes its place, so nothing is marked as typed by hand
-            let own = this.renderClip(f, continued), flat = t => short(t).replace(/\s+/g, '');
+            let own = this.renderClip(f, continued), flat = t => t.replace(/\s+/g, '');
             if (own != body && flat(own) == flat(body)) {
                 this.setClipBody(i, own);
             }
@@ -2102,10 +2088,6 @@ class VSPanelUI {
         else {
             let text = this.templates[f.template] || '';
             inner += `<div class="vsp-grid" style="margin-top:6px">${this.fieldsOf(text).map(fl => this.fieldInput(fl, f, clip.id)).join('')}</div>`;
-            let unknown = this.unknownSpeakers(f);
-            if (unknown.length) {
-                inner += `<div class="vsp-warn">${unknown.join(', ')}: not in the Speakers list below, or without "who" there. ${unknown.length == 1 ? 'Its' : 'Their'} lines are not written out for H3, and Make refuses the clip.</div>`;
-            }
             if (outside) {
                 inner += `<div class="vsp-warn">This clip's prompt has text that the fields cannot hold (lines or words outside the template). It is used as it stands here; the next change in a field above writes the fields' text over it.</div>`;
             }
@@ -3339,7 +3321,7 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
             this.addSpeaker();
         }
         else if (act == 'sayline') {
-            this.insertLine();
+            this.insertLine(t.dataset.say);
         }
         else if (t.closest('[data-delspk]')) {
             this.deleteSpeaker(t.closest('[data-delspk]').dataset.delspk);
@@ -3634,7 +3616,6 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         if (t.dataset.val !== undefined && f) {
             f.values = f.values || {};
             f.values[t.dataset.val] = t.value;
-            this.takeSpeakers(f);
             this.writeClip(this.sel);
             this.render(true);
             return;
