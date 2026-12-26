@@ -3420,7 +3420,10 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
             this.addSpeaker();
         }
         else if (act == 'sayline') {
-            this.insertLine(t.dataset.say);
+            this.insertLine();
+        }
+        else if (act == 'saytag') {
+            this.insertTag(`<${t.closest('[data-act]').dataset.tag}>`);
         }
         else if (t.closest('[data-delspk]')) {
             this.deleteSpeaker(t.closest('[data-delspk]').dataset.delspk);
@@ -3680,6 +3683,10 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         if (t.dataset.spk) {
             let [id, key] = t.dataset.spk.split(':');
             this.setSpeaker(id, key, t.value);
+            return;
+        }
+        if (t.dataset.say) {
+            this.sayChanged(t);
             return;
         }
         let doc = this.readDoc();
@@ -3960,7 +3967,13 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         // click was lost (owner: "i often have to click generate twice") - so no redraw between mouse down and up.
         this.root.addEventListener('mousedown', () => this.pressed = true, true);
         // + Line writes where the cursor is: pressing it must not take the cursor out of Action
-        this.root.addEventListener('mousedown', e => e.target.closest('[data-act="sayline"]') && e.preventDefault());
+        this.root.addEventListener('mousedown', e => e.target.closest('[data-act="sayline"], [data-act="saytag"]') && e.preventDefault());
+        // ... and where the cursor was in Action when it was left for the fields under it
+        this.root.addEventListener('focusout', e => {
+            if (e.target.matches?.('textarea[data-box$=":action"]')) {
+                this.sayAt = { clip: e.target.dataset.box.split(':')[0], pos: e.target.selectionEnd };
+            }
+        });
         window.addEventListener('mouseup', () => this.release(), true);
         // a mouse up the page never gets (select list, drag, outside the window)
         window.addEventListener('mousemove', e => e.buttons == 0 && this.release(), true);
@@ -3984,6 +3997,9 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         this.root.addEventListener('click', e => this.onClick(e));
         this.root.addEventListener('input', e => {
             e.target.dataset?.raw && this.growPrompt();
+            if (e.target.dataset?.say && e.target.type == 'text') {
+                this.sayChanged(e.target); // kept at every key: a redraw must not lose what is typed
+            }
             this.nextWhileTyping(e.target);
         });
         // capture: a real pick in a select reaches it as a NON-bubbling 'change' sent by a page script (isTrusted false) -

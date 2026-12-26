@@ -219,7 +219,7 @@ Object.assign(VSPanelUI.prototype, {
      * changed version came up at the first click after typing, whatever was clicked. Now it is made at the first key in a field of the clip
      * while a version is shown, and only the row of versions is drawn again (a full redraw would take the cursor). */
     nextWhileTyping(field) {
-        if (!this.keepReady || !field.closest?.('.vsp-own') || field.closest('.vsp-pop') || field.dataset?.seed) {
+        if (!this.keepReady || !field.closest?.('.vsp-own') || field.closest('.vsp-pop') || field.dataset?.seed || field.dataset?.say) {
             return;
         }
         let doc = this.readDoc(), i = this.sel, clip = doc.clips[i];
@@ -397,60 +397,128 @@ Object.assign(VSPanelUI.prototype, {
         return f && f.template != this.RAW ? this.speakerIds(f.values?.action).filter(id => !f.speakers?.[id]) : [];
     },
 
-    /** Under Action, always in sight (owner 2026-12-26: "the syntax for dialogue is nowhere to be seen"). The first three are the guide's own examples. */
+    /** Under Action: the parts of a spoken line as fields, in the order H3 writes them (owner 2026-12-26 about the text that stood here: "that's
+     * a help file, not a syntax"). "+ Line" writes the line into Action. How is free text (owner: "'how' is filled with EXAMPLES, 'it only
+     * understands the following FIVE words' is pure invention"); the one fixed wording of H3's guide, the off-screen voiceover, is a tick box.
+     * The fields are the panel's, not the project's: they change nothing until "+ Line". */
     sayLineHtml() {
-        let list = this.proj.speakers || [], tip = 'Writes a spoken line into Action where the cursor is, else at its end';
-        let buttons = list.length ? list.map(s => `<button class="vsp-btn small" data-act="sayline" data-say="${s.id}" title="${tip}: ${this.esc(s.who || s.id)}">+ Line ${s.id}</button>`).join('')
-            : `<button class="vsp-btn small" data-act="sayline" title="${tip}">+ Line</button>`;
-        return `<div class="vsp-sayrow"><div class="vsp-saybtns">${buttons}</div>`
-            + `<div class="vsp-hint vsp-say">`
-            + `<b>One speaks</b><code>The young woman with a quiet, breathy voice (S1) says: &lt;d&gt;[English] I get off at the next station.&lt;/d&gt;</code>`
-            + `<b>Together</b><code>The two children (S1,S2) shout together, &lt;d&gt;[English] Wait for us!&lt;/d&gt;</code>`
-            + `<b>Off screen</b><code>The man (S1) says in an off-screen voiceover: &lt;d&gt;[English] I still remember that road.&lt;/d&gt; while his lips remain completely closed.</code>`
-            + `<b>Singing</b><span>the same form: ID outside, the lyrics inside &lt;d&gt;</span>`
-            + `<b>[Language]</b><span>${this.LANGUAGES.join(', ')}. Others work less surely.</span>`
-            + `<b>Outside &lt;d&gt;</b><span>who it is, voice, accent, how it is said. Inside only the language and the exact words.</span>`
-            + `<b>&lt;scenetrans&gt;</b><span>a line crosses a cut: at the connecting point in both parts, and say that it continues seamlessly across the cut</span>`
-            + `<b>&lt;cutoff&gt;</b><span>the end of the video cuts the speech off</span></div></div>`;
+        let list = this.proj.speakers || [], say = this.say ??= { who: '', how: 'says', voiceover: false, lang: '', words: '' };
+        let whos = list.map(s => ({ v: s.id, l: `${s.id} ${s.who || ''}`.trim() }));
+        for (let i = 0; i < list.length; i++) {
+            for (let k = i + 1; k < list.length; k++) {
+                whos.push({ v: `${list[i].id},${list[k].id}`, l: `${list[i].id},${list[k].id} together` });
+            }
+        }
+        if (list.length > 2) {
+            whos.push({ v: list.map(s => s.id).join(','), l: `${list.map(s => s.id).join(',')} together` });
+        }
+        if (!whos.length) {
+            whos.push({ v: '', l: 'S1 (new speaker)' });
+        }
+        if (!whos.some(o => o.v == say.who)) {
+            say.who = whos[0].v;
+        }
+        let lang = say.lang || list.find(s => s.id == say.who.split(',')[0])?.language || 'English';
+        let how = say.voiceover ? 'says in an off-screen voiceover' : say.how;
+        return `<div class="vsp-sayrow">`
+            + `<div class="vsp-f"><label>Who</label><select data-say="who" title="Who speaks, from the Speakers list below. The voice is written at a speaker's first line in the clip.">${this.opts(whos, say.who)}</select></div>`
+            + `<div class="vsp-f"><label>How</label><input type="text" data-say="how" value="${this.esc(how)}" placeholder="says"${say.voiceover ? ' disabled' : ''} title="Written between the speaker and the words, exactly as you type it"></div>`
+            + `<div class="vsp-f"><label>Language</label><select data-say="lang" title="The language tag of this line. It starts on the speaker's own language.">${this.opts([...this.LANGUAGES, { v: '\u0001', l: 'type own…' }], lang)}</select></div>`
+            + `<label class="vsp-sayvo" title="H3's fixed wording: says in an off-screen voiceover, and after the words that the lips remain completely closed"><input type="checkbox" data-say="voiceover"${say.voiceover ? ' checked' : ''}> off-screen voiceover</label>`
+            + `<div class="vsp-f vsp-saywords"><label>Words</label><input type="text" data-say="words" value="${this.esc(say.words)}" title="What is said, word for word. Left empty, the cursor is put where the words go."></div>`
+            + `<div class="vsp-saybtns"><button class="vsp-btn small" data-act="sayline" title="Writes the line into Action where the cursor was, else at its end">+ Line</button>`
+            + `<button class="vsp-btn small" data-act="saytag" data-tag="cutoff" title="Writes &lt;cutoff&gt; into Action at the cursor: the end of the video cuts the speech off there">&lt;cutoff&gt;</button>`
+            + `<button class="vsp-btn small" data-act="saytag" data-tag="scenetrans" title="Writes &lt;scenetrans&gt; into Action at the cursor: a line that crosses a cut, at the connecting point in both parts">&lt;scenetrans&gt;</button></div></div>`;
     },
 
-    /** Writes a line in H3's form into Action, the cursor where the words go. The voice stands at the speaker's first line. Without a
-     * description the words "The speaker" stand in its place, selected. Without a speaker in the project S1 is added and the list opened. */
-    insertLine(id) {
+    /** One of the fields under Action was changed. */
+    sayChanged(t) {
+        let say = this.say ??= { who: '', how: 'says', voiceover: false, lang: '', words: '' }, key = t.dataset.say;
+        if (key == 'voiceover') {
+            say.voiceover = t.checked;
+            this.render(true);
+        }
+        else if (key == 'who') {
+            say.who = t.value;
+            say.lang = ''; // the new speaker's own language
+            this.render(true);
+        }
+        else if (['how', 'lang', 'words'].includes(key)) {
+            say[key] = t.value;
+        }
+    },
+
+    /** The Action box, and where the cursor is or last was in it (its end when it was never in it). A changed field elsewhere is taken over first. */
+    actionSpot() {
         let find = () => this.root.querySelector('textarea[data-box$=":action"]');
         let box = find();
         if (box && document.activeElement != box) {
-            document.activeElement?.blur(); // a changed field is taken over first; that draws the panel again, with a new box
+            document.activeElement?.blur(); // that can draw the panel again, with a new box
             box = find();
         }
         if (!box) {
+            return null;
+        }
+        let clip = box.dataset.box.split(':')[0];
+        let at = document.activeElement == box ? box.selectionEnd : this.sayAt?.clip == clip ? Math.min(this.sayAt.pos, box.value.length) : box.value.length;
+        return { box, at };
+    },
+
+    /** Writes text into Action at 'at', the cursor to 'from'..'to' (counted from 'at'), stored as if typed. */
+    intoAction(box, at, text, from, to) {
+        box.focus();
+        box.value = box.value.slice(0, at) + text + box.value.slice(at);
+        box.setSelectionRange(at + from, at + to);
+        this.sayAt = { clip: box.dataset.box.split(':')[0], pos: at + to };
+        box.dispatchEvent(new Event('change', { bubbles: true })); // the redraw keeps the cursor
+    },
+
+    /** "+ Line": the fields under Action as one line in H3's form. The voice stands at a speaker's first line in the clip. A speaker without a
+     * description is written as "The speaker", selected to be typed over. Without a speaker in the project S1 is added and the list opened. */
+    insertLine() {
+        let spot = this.actionSpot(), say = this.say;
+        if (!spot || !say) {
             return;
         }
-        let at = document.activeElement == box ? box.selectionEnd : box.value.length;
+        let { box, at } = spot;
         if (!this.proj.speakers?.length) {
             this.newSpeaker();
             this.folds.speakers = true;
             this.saveJson('vsp_folds', this.folds);
         }
-        let s = this.proj.speakers.find(x => x.id == id) || this.proj.speakers[0];
+        let list = this.proj.speakers, who = say.who.split(',').map(id => list.find(s => s.id == id)).filter(s => s);
+        if (!who.length) {
+            who = [list[0]];
+        }
         let before = box.value.slice(0, at), after = box.value.slice(at);
-        let spoke = [...before.matchAll(/\((S\d+(?:\s*,\s*S\d+)*)\)/g)].some(m => m[1].split(',').some(x => x.trim() == s.id));
-        let who = (s.who || '').trim(), name = who || 'the speaker';
+        let spoke = id => [...before.matchAll(/\((S\d+(?:\s*,\s*S\d+)*)\)/g)].some(m => m[1].split(',').some(x => x.trim() == id));
+        let plain = s => (s.who || '').trim() || 'the speaker';
+        let name = who.map(s => plain(s) + (s.voice && !spoke(s.id) ? ` with a ${s.voice} voice` : '')).join(' and ');
         if (!before.trim() || /[.!?>]["”']?\s*$/.test(before) || /\n\s*$/.test(before)) {
             name = name[0].toUpperCase() + name.slice(1);
         }
+        let how = say.voiceover ? 'says in an off-screen voiceover' : say.how.trim() || 'says';
+        let lang = say.lang || who[0].language || 'English', words = say.words.trim();
         let gap = before && !/\s$/.test(before) ? ' ' : '';
-        let line = `${name}${s.voice && !spoke ? ` with a ${s.voice} voice` : ''} (${s.id}) says: <d>[${s.language || 'English'}] `;
-        let words = at + gap.length + line.length;
-        box.focus();
-        box.value = `${before}${gap}${line}</d>${after && !/^\s/.test(after) ? ' ' : ''}${after}`;
-        if (who) {
-            box.setSelectionRange(words, words);
+        let head = `${gap}${name} (${who.map(s => s.id).join(',')}) ${how}${/[,:]$/.test(how) ? ' ' : ': '}<d>[${lang}] `;
+        let tail = `</d>${say.voiceover ? ` while ${who.map(plain).join(' and ')}'s lips remain completely closed.` : ''}`;
+        let text = head + words + tail + (after && !/^\s/.test(after) ? ' ' : '');
+        say.words = '';
+        if (who.length == 1 && !(who[0].who || '').trim()) {
+            this.intoAction(box, at, text, gap.length, gap.length + 'the speaker'.length);
         }
         else {
-            box.setSelectionRange(at + gap.length, at + gap.length + name.length);
+            let to = words ? (head + words + tail).length : head.length;
+            this.intoAction(box, at, text, to, to);
         }
-        box.dispatchEvent(new Event('change', { bubbles: true })); // stored as if typed; the redraw keeps the cursor
+    },
+
+    /** <cutoff> or <scenetrans> into Action at the cursor. */
+    insertTag(tag) {
+        let spot = this.actionSpot();
+        if (spot) {
+            this.intoAction(spot.box, spot.at, tag, tag.length, tag.length);
+        }
     },
 
     addSpeaker() {

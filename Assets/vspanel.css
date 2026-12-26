@@ -77,12 +77,12 @@ body:has(#vsp.show) #center_toast { z-index: 1060; }
 #vsp .vsp-thumb { width: 44px; height: 44px; border-radius: 4px; background: #2a2a40; object-fit: cover; display: block; }
 #vsp .vsp-lname { font-size: 13px; word-break: break-all; } #vsp .vsp-lname small { display: block; color: var(--text-soft, #aaa); font-size: 11px; }
 #vsp .vsp-x { color: #c77; cursor: pointer; text-align: center; }
-/* under Action: a spoken line and how it is written */
-#vsp .vsp-sayrow { display: flex; align-items: baseline; gap: 8px; margin-top: 2px; }
-#vsp .vsp-saybtns { display: flex; flex-direction: column; gap: 4px; flex: none; }
-#vsp .vsp-say { display: grid; grid-template-columns: max-content 1fr; gap: 1px 10px; align-items: baseline; }
-#vsp .vsp-say b { font-weight: 500; }
-#vsp .vsp-say code { color: var(--text, #E4E4E4); font-size: 12px; user-select: text; }
+/* under Action: the parts of a spoken line, + Line writes it into Action */
+#vsp .vsp-sayrow { display: grid; grid-template-columns: 1.3fr 1.5fr 1fr max-content; gap: 6px 10px; align-items: end; margin-top: 6px; }
+#vsp .vsp-sayrow input[type=text], #vsp .vsp-sayrow select { width: 100%; min-width: 0; }
+#vsp .vsp-sayvo { display: flex; align-items: center; gap: 5px; font-size: 12px; margin: 0 0 5px; white-space: nowrap; cursor: pointer; }
+#vsp .vsp-saywords, #vsp .vsp-saybtns { grid-column: 1 / -1; }
+#vsp .vsp-saybtns { display: flex; gap: 6px; }
 /* the project's speakers: ID, who, voice, language, delete */
 #vsp .vsp-spk { display: grid; grid-template-columns: 30px 1.2fr 1.2fr 0.7fr 18px; gap: 6px; align-items: center; margin-bottom: 4px; }
 #vsp .vsp-spk input, #vsp .vsp-spk select { width: 100%; min-width: 0; }
