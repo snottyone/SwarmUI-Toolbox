@@ -439,12 +439,47 @@ Object.assign(VSPanelUI.prototype, {
         });
     },
 
+    /** Under Action, always in sight (owner 2026-12-26: "the syntax for dialogue is nowhere to be seen"). */
+    sayLineHtml() {
+        return `<div class="vsp-sayrow"><button class="vsp-btn small" data-act="sayline" title="Writes a spoken line into Action where the cursor is, else at its end">+ Line</button>`
+            + `<span class="vsp-hint">Speech: S1 whispers: "words" · off screen: S1 voiceover: "words" · together: S1,S2 shout: "words"</span></div>`;
+    },
+
+    /** Puts S1 says: "" into Action, the cursor between the quotes. Without a speaker in the project S1 is added and the list opened. */
+    insertLine() {
+        let find = () => this.root.querySelector('textarea[data-box$=":action"]');
+        let box = find();
+        if (box && document.activeElement != box) {
+            document.activeElement?.blur(); // a changed field is taken over first; that draws the panel again, with a new box
+            box = find();
+        }
+        if (!box) {
+            return;
+        }
+        let at = document.activeElement == box ? box.selectionEnd : box.value.length;
+        if (!this.proj.speakers?.length) {
+            this.newSpeaker();
+            this.folds.speakers = true;
+            this.saveJson('vsp_folds', this.folds);
+        }
+        let before = box.value.slice(0, at), after = box.value.slice(at);
+        let line = `${before && !/\s$/.test(before) ? ' ' : ''}${this.proj.speakers[0].id} says: "`;
+        box.focus();
+        box.value = `${before}${line}"${after && !/^\s/.test(after) ? ' ' : ''}${after}`;
+        box.setSelectionRange(at + line.length, at + line.length);
+        box.dispatchEvent(new Event('change', { bubbles: true })); // stored as if typed; the redraw keeps the cursor
+    },
+
     addSpeaker() {
+        this.newSpeaker();
+        this.render(true);
+    },
+
+    newSpeaker() {
         let list = this.proj.speakers ??= [];
         let n = list.reduce((max, s) => Math.max(max, parseInt(s.id.slice(1)) || 0), 0) + 1; // never the ID of a deleted one: old lines would get the new voice
         list.push({ id: `S${n}`, who: '', voice: '', language: 'English' });
         this.markDirty();
-        this.render(true);
     },
 
     deleteSpeaker(id) {

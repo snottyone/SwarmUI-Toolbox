@@ -2064,7 +2064,7 @@ class VSPanelUI {
             return `<div class="vsp-f"><label for="${id}">${label}</label><select id="${id}" ${data}>${this.opts(['', ...this.choices[fl.name], { v: '\u0001', l: 'type own…' }], value)}</select></div>`;
         }
         if (fl.name == 'action') {
-            return `<div class="vsp-f full"><label for="${id}">${label}</label><textarea id="${id}" rows="4" ${data} data-box="${clipId}:action">${this.esc(value)}</textarea></div>`;
+            return `<div class="vsp-f full"><label for="${id}">${label}</label><textarea id="${id}" rows="4" ${data} data-box="${clipId}:action">${this.esc(value)}</textarea>${this.sayLineHtml()}</div>`;
         }
         if (['subjects', 'kept', 'sound', 'music'].includes(fl.name)) {
             // owner: "music field is a joke, NOTHING fits in there", "'kept' is a one-liner that doesn't expand" - full width, wraps, resizable like Action
@@ -3337,6 +3337,9 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         else if (act == 'addspeaker') {
             this.addSpeaker();
         }
+        else if (act == 'sayline') {
+            this.insertLine();
+        }
         else if (t.closest('[data-delspk]')) {
             this.deleteSpeaker(t.closest('[data-delspk]').dataset.delspk);
         }
@@ -3873,6 +3876,8 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         // Leaving a changed field redraws the panel. During a mouse press that swapped the pressed button for a new one and the
         // click was lost (owner: "i often have to click generate twice") - so no redraw between mouse down and up.
         this.root.addEventListener('mousedown', () => this.pressed = true, true);
+        // + Line writes where the cursor is: pressing it must not take the cursor out of Action
+        this.root.addEventListener('mousedown', e => e.target.closest('[data-act="sayline"]') && e.preventDefault());
         window.addEventListener('mouseup', () => this.release(), true);
         // a mouse up the page never gets (select list, drag, outside the window)
         window.addEventListener('mousemove', e => e.buttons == 0 && this.release(), true);

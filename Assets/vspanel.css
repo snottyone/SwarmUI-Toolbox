@@ -77,6 +77,9 @@ body:has(#vsp.show) #center_toast { z-index: 1060; }
 #vsp .vsp-thumb { width: 44px; height: 44px; border-radius: 4px; background: #2a2a40; object-fit: cover; display: block; }
 #vsp .vsp-lname { font-size: 13px; word-break: break-all; } #vsp .vsp-lname small { display: block; color: var(--text-soft, #aaa); font-size: 11px; }
 #vsp .vsp-x { color: #c77; cursor: pointer; text-align: center; }
+/* under Action: a spoken line and how it is written */
+#vsp .vsp-sayrow { display: flex; align-items: baseline; gap: 8px; margin-top: 2px; }
+#vsp .vsp-sayrow .vsp-btn { flex: none; }
 /* the project's speakers: ID, who, voice, language, delete */
 #vsp .vsp-spk { display: grid; grid-template-columns: 30px 1.2fr 1.2fr 0.6fr 18px; gap: 6px; align-items: center; margin-bottom: 4px; }
 #vsp .vsp-spk input { width: 100%; min-width: 0; }
