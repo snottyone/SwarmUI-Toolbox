@@ -18,7 +18,7 @@ public static class VSPanelClips
     public static string Root => Path.GetFullPath(Utilities.CombinePathWithAbsolute(Program.DataDir, "Toolbox_MovieClips"));
 
     /// <summary>The files a version can have, info.json last: without it the nodes no longer take the folder.</summary>
-    public static readonly string[] Files = ["clip.mp4", "still.jpg", "clip.safetensors", "started", "clip.mp4.tmp", "clip.safetensors.tmp", "started.tmp", "info.json"];
+    public static readonly string[] Files = ["clip.mp4", "still.jpg", "clip.safetensors", "started", "clip.mp4.tmp", "clip.safetensors.tmp", "started.tmp", "info.json", "end.jpg", "end.jpg.tmp"];
 
     /// <summary>A film's or clip's own name, made by the panel.</summary>
     public static readonly Regex Name = new("^[a-z0-9-]{1,60}$", RegexOptions.Compiled);
@@ -36,6 +36,7 @@ public static class VSPanelClips
         API.RegisterAPICall(VSPanelClipList, false, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelClipDelete, true, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelClipFrame, true, Toolbox.PermUse);
+        API.RegisterAPICall(VSPanelClipEnd, true, Toolbox.PermUse);
     }
 
     /// <summary>The file name of a version's last frame. It carries clip and version: a clip names its pictures by file name alone.</summary>
@@ -66,6 +67,43 @@ public static class VSPanelClips
             return VSPanel.Error($"{folder} has no finished clip.");
         }
         string path = Path.Combine(folder, FrameName(clip, version));
+        try
+        {
+            await File.WriteAllBytesAsync(path + ".tmp", Convert.FromBase64String(data[head.Length..]));
+            File.Move(path + ".tmp", path, true);
+            return new JObject() { ["path"] = path };
+        }
+        catch (Exception ex)
+        {
+            return VSPanel.Error($"could not write {path}: {ex.Message}");
+        }
+    }
+
+    /// <summary>API route: keeps a version's end picture, small, beside its clip (owner 2026-12-26: the clip cards "need the end pic of the
+    /// clip as soon as available"). The panel reads the last frame out of clip.mp4 once and sends it; from then on the card reads this file
+    /// and not the whole clip.</summary>
+    [API.APIDescription("Writes the small end picture of a kept clip version as end.jpg beside it.", "\"path\": \"...\"")]
+    public static async Task<JObject> VSPanelClipEnd(Session session,
+        [API.APIParameter("The film's own name.")] string film,
+        [API.APIParameter("The clip's own name.")] string clip,
+        [API.APIParameter("The version, eg v002.")] string version,
+        [API.APIParameter("The picture as a JPEG data URL.")] string data)
+    {
+        const string head = "data:image/jpeg;base64,";
+        if (!Name.IsMatch(film ?? "") || !Name.IsMatch(clip ?? "") || !Version.IsMatch(version ?? ""))
+        {
+            return VSPanel.Error("not a kept clip.");
+        }
+        if (data is null || !data.StartsWith(head))
+        {
+            return VSPanel.Error("the end picture did not arrive as a JPEG picture.");
+        }
+        string folder = Path.Combine(Root, film, clip, version);
+        if (!File.Exists(Path.Combine(folder, "clip.mp4")))
+        {
+            return VSPanel.Error($"{folder} has no finished clip.");
+        }
+        string path = Path.Combine(folder, "end.jpg");
         try
         {
             await File.WriteAllBytesAsync(path + ".tmp", Convert.FromBase64String(data[head.Length..]));
@@ -130,7 +168,8 @@ public static class VSPanelClips
             ["started"] = started.Exists,
             ["kept"] = file("clip.safetensors").Exists,
             ["done"] = video.Exists,
-            ["still"] = file("still.jpg").Exists
+            ["still"] = file("still.jpg").Exists,
+            ["end"] = file("end.jpg").Exists
         };
         if (started.Exists && video.Exists)
         {

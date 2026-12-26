@@ -818,7 +818,9 @@ Object.assign(VSPanelUI.prototype, {
     cardVersion(clip, i, doc) {
         let v = this.picked(clip.id), video = VSWorkflow.isVideo(clip), done = (this.versionsOf(clip.id) || []).filter(x => x.done);
         let nopic = !video && this.isContinued(i, doc) && !this.clipHasPicture(clip); // a continuing clip made without picture drifts away from the reference
-        return `<div class="vsp-cardv">${v?.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="" draggable="false">` : ''}<div>${v ? `<div>${this.shortName(v.version)} · ${done.length} kept</div>` : ''}<div>${this.clipState(i, doc)}</div>${nopic ? `<div class="vsp-amber" title="Clip ${i + 1} continues Clip ${i} and has no reference picture. 'Copy from Clip ${i}' under References adds the pictures of Clip ${i}">no reference picture</div>` : ''}</div>${video || clip.skipped ? '' : this.enabledHtml(clip)}`
+        // the picture on a card is the END of its version in the film (owner 2026-12-26: "column 1 shows the ref pic on every card, that is quite
+        // bad ... they need the end pic of the clip as soon as available"); a clip without finished version has an empty frame
+        return `<div class="vsp-cardv">${v ? `<img data-end="${i}" alt="" draggable="false" title="The end of ${this.shortName(v.version)}, the version in the film">` : '<span class="vsp-noend"></span>'}<div>${v ? `<div>${this.shortName(v.version)} · ${done.length} kept</div>` : ''}<div>${this.clipState(i, doc)}</div>${nopic ? `<div class="vsp-amber" title="Clip ${i + 1} continues Clip ${i} and has no reference picture. 'Copy from Clip ${i}' under References adds the pictures of Clip ${i}">no reference picture</div>` : ''}</div>${video || clip.skipped ? '' : this.enabledHtml(clip)}`
             + `<button class="vsp-btn small" data-redo="${i}" title="${video ? 'Takes its source video as this clip' : v ? 'Makes one more version from what this clip\'s fields show' : 'Makes this clip'}">${video ? 'Use' : v ? 'Redo' : 'Make'}</button></div>`;
     },
 
@@ -2101,6 +2103,40 @@ Object.assign(VSPanelUI.prototype, {
         finally {
             URL.revokeObjectURL(url);
         }
+    },
+
+    /** The end picture of a finished version for its clip's card, small. Read out of clip.mp4 once (the whole clip has to come over for that),
+     * then kept as end.jpg beside the clip, so that every later look reads only that file. One at a time: seven clips at once would be seven
+     * whole films in the page. */
+    endPicture(clipId, v) {
+        this.ends = this.ends || {};
+        if (!this.ends[v.folder]) {
+            if (v.end) {
+                this.ends[v.folder] = this.image(`${v.folder}\\end.jpg`);
+            }
+            else {
+                let film = this.proj.film, key = this.takesOf(clipId).key;
+                let read = async () => {
+                    let img = new Image(), full = await this.lastFrame(v);
+                    await new Promise((ok, no) => {
+                        img.onload = ok;
+                        img.onerror = () => no(new Error('the end picture could not be read'));
+                        img.src = full;
+                    });
+                    let canvas = document.createElement('canvas'), scale = Math.min(1, 480 / Math.max(img.naturalWidth, img.naturalHeight));
+                    canvas.width = Math.round(img.naturalWidth * scale);
+                    canvas.height = Math.round(img.naturalHeight * scale);
+                    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                    let data = canvas.toDataURL('image/jpeg', 0.88);
+                    // not kept = read again at the next start of the panel; the card has its picture all the same
+                    this.request('VSPanelClipEnd', { film, clip: key, version: v.version, data }).catch(e => this.fail(`MoviePanel: the end picture of ${this.shortName(v.version)} could not be kept: ${e.message}`));
+                    return data;
+                };
+                this.endLine = this.ends[v.folder] = (this.endLine || Promise.resolve()).catch(() => {}).then(read);
+            }
+            this.ends[v.folder].catch(() => delete this.ends[v.folder]);
+        }
+        return this.ends[v.folder];
     },
 
     /** "Last frame of Clip N" in References (owner 2026-12-25: after a cut "her hand goes back to the start pic position, i can't get it to

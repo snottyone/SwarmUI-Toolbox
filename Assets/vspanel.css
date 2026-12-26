@@ -145,6 +145,7 @@ body:has(#vsp.show) #center_toast { z-index: 1060; }
 /* kept versions of a clip (vsclips.js) */
 #vsp .vsp-cardv { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 12px; color: var(--text-soft, #aaa); }
 #vsp .vsp-cardv img { width: 80px; height: 45px; object-fit: contain; background: #111; border-radius: 4px; }
+#vsp .vsp-cardv .vsp-noend { flex: none; width: 80px; height: 45px; border: 1px dashed var(--light-border, #3f3f46); border-radius: 4px; }
 #vsp .vsp-cardv > div { flex: 1; min-width: 0; }
 #vsp .vsp-en { padding: 1px 7px; border: 1px solid var(--light-border, #3f3f46); border-radius: 5px; font-size: 12px; color: var(--text-soft, #aaa); cursor: pointer; user-select: none; }
 #vsp .vsp-en.on { background: #1f6feb; border-color: #1f6feb; color: #fff; }

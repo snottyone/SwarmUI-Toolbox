@@ -3209,6 +3209,13 @@ class VSPanelUI {
     wire() {
         let root = this.root;
         root.querySelectorAll('[data-pic]').forEach(img => this.image(img.dataset.pic).then(src => img.src = src, e => img.alt = e.message));
+        let clips = this.readDoc().clips;
+        root.querySelectorAll('img[data-end]').forEach(img => {
+            let id = clips[parseInt(img.dataset.end)]?.id, v = id && this.picked(id);
+            if (v) {
+                this.endPicture(id, v).then(src => img.src = src, e => img.alt = e.message);
+            }
+        });
         // the chosen part of a start picture: the whole picture behind an opening of the part's shape
         root.querySelectorAll('[data-part]').forEach(img => img.addEventListener('load', () => {
             let [x, y, w, h] = img.dataset.part.split(' ').map(Number);
