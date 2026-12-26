@@ -175,9 +175,8 @@ body:has(#vsp.show) #center_toast { z-index: 1060; }
 /* a [next]: the fields that are not as in the version it is compared with */
 #vsp .vsp-own .vsp-chg { outline: 2px solid #ffb000; outline-offset: 1px; border-radius: 4px; }
 #vsp .vsp-own input[type=checkbox].vsp-chg { outline-offset: 2px; }
-#vsp .vsp-own .vsp-fold.vsp-haschg > .fh .name { color: #ffb000; }
+#vsp .vsp-own .vsp-fold.closed.vsp-haschg > .fh .name { color: #ffb000; }
 #vsp .vsp-own .vsp-gone { color: #ffb000; font-size: 12px; margin: 4px 0; }
-#vsp .vsp-own.amber { outline: 2px solid #ffb000; outline-offset: 3px; border-radius: 6px; }
 #vsp .vsp-big .bm { flex: 1; min-height: 0; position: relative; overflow: auto; display: flex; }
 #vsp .vsp-big video { flex: none; margin: auto; max-width: none; background: #111; box-shadow: 0 0 30px #000; }
 #vsp .vsp-big img { box-shadow: 0 0 30px #000; }

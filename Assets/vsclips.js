@@ -1012,13 +1012,11 @@ Object.assign(VSPanelUI.prototype, {
             + (info.width != size.width || info.height != size.height ? `. The project is ${size.width} × ${size.height}: set it to the video's size, else the clips do not go together` : '');
     },
 
-    /** Amber frame around a [next] that is written while its clip is running. The fields of the running version are not locked any more
+    /** Marks what was changed in a [next]. No frame around the whole prompt and settings any more (owner 2026-12-26: "it still yellows BOTH
+     * panels on ONE change in ONE panel", "JUST THAT CHANGE"). The fields of the running version are not locked any more
      * (owner 2026-12-25: "locking down the settings during a run backfires now - i can't change the pic and queue another run with
      * unchanged prompt"): the run has its whole workflow already, and a change in a shown version becomes a [next] like everywhere. */
     markFields(doc) {
-        let clip = doc.clips[this.sel], run = clip && this.isRunning(clip.id) ? this.proj.run : null;
-        let view = clip && this.takesOf(clip.id).view;
-        this.root.querySelectorAll('.vsp-own').forEach(box => box.classList.toggle('amber', !!run && !this.isVersion(view)));
         try {
             this.markChanged(doc);
         }
@@ -1037,8 +1035,7 @@ Object.assign(VSPanelUI.prototype, {
 
     /** Owner 2026-12-25: "the yellow ones for a changed data gen - could that be kept, but flash only the CHANGED fields? (i fucked up and
      * changed something in the wrong clip, and then searched for what did change?????". In a [next], every field that differs from the version
-     * it is compared with (baseOf) gets a yellow edge, steady; a section with such a field gets a yellow name, so that a folded one shows it
-     * too; what was taken away (a LoRA, a picture, a stage) is named in a yellow line, since there is no field left to mark. */
+     * it is compared with (baseOf) gets a yellow edge, steady; a FOLDED section with such a field gets a yellow name, since the field is hidden; what was taken away (a LoRA, a picture, a stage) is named in a yellow line, since there is no field left to mark. */
     markChanged(doc) {
         let own = [...this.root.querySelectorAll('.vsp-own')];
         own.forEach(box => {
@@ -1134,7 +1131,9 @@ Object.assign(VSPanelUI.prototype, {
         }
         all('[data-tmpl]').forEach(el => same(fa.template, fb.template) || mark(el));
         all('[data-raw]').forEach(el => (was.fields && now.fields ? same(fa.raw, fb.raw) : same(was.text, now.text)) || mark(el));
-        all('[data-finaltext]').forEach(el => same(`${was.text || ''}`.trim(), `${now.text || ''}`.trim()) || mark(el));
+        // the text for H3 follows the fields: marked only when the change is in the text itself
+        let follows = all('[data-val].vsp-chg, [data-tmpl].vsp-chg').length > 0 && this.isOwnText(this.clipBody(this.sel) ?? '', this.proj.fields[clip.id], this.isContinued(this.sel, doc));
+        all('[data-finaltext]').forEach(el => follows || same(`${was.text || ''}`.trim(), `${now.text || ''}`.trim()) || mark(el));
         // the start picture and its part
         all('[data-startpic]').forEach(el => same(was.start, now.start) || mark(el));
         all('.vsp-startpart').forEach(el => same(was.crop, now.crop) || mark(el));
