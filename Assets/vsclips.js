@@ -798,11 +798,12 @@ Object.assign(VSPanelUI.prototype, {
             + `<div class="vsp-takeact"><button class="vsp-btn em" data-redo="${i}">${VSWorkflow.isVideo(clip) ? 'Use this video' : versions.some(v => v.done) ? 'Redo this clip' : 'Make this clip'}</button>${VSWorkflow.isVideo(clip) ? '' : this.seedHtml(clip.id) + this.approveHtml(clip)}`
             + (pencil ? `<button class="vsp-btn" data-pencil="1" title="Prepare the next prompt while this one is running">✎</button><span class="vsp-soft">${this.shortName(run.version)} is running; a change here becomes a [next] and does not touch it</span>` : '')
             + (run && !pencil && !this.isVersion(t.view) ? `<span class="vsp-amber">✎ next prompt, ${this.shortName(run.version)} is running</span>` : '') + `</div>`
-            + (run && (t.view == run.version || !this.isVersion(t.view)) ? '<div data-livespot="1"></div>' : '');
+            + ((run ? t.view == run.version || !this.isVersion(t.view) : this.finishedBox(clip.id)) ? '<div data-livespot="1"></div>' : '');
     },
 
     // ---------- the moving preview of the running clip (owner 2026-12-24: "i want a preview the size of swarm's in the panel, the going back and
-    // forth is a bit ppintless", "make it open between those", "and close again when gen is finished") ----------
+    // forth is a bit ppintless", "make it open between those", then "leave the window in which the preview plays
+    // OPEN, just change to finished clip", 2026-12-26) ----------
 
     /** Swarm hands every progress message and result to internalHandleData; the first message of a run carries its info, and so which kept clip it is. */
     hookLive() {
@@ -860,8 +861,6 @@ Object.assign(VSPanelUI.prototype, {
             this.filmDone(data.image, data.metadata);
         }
         else if (data.image && this.live && this.live.request == data.request_id) {
-            this.live.el.remove();
-            this.live = null;
             this.watchRun(); // else the version is shown as finished only at the next look
         }
     },
@@ -993,8 +992,62 @@ Object.assign(VSPanelUI.prototype, {
     /** Puts the preview into its place in the freshly drawn panel: always the same element, so it goes on moving. */
     showLive() {
         let run = this.proj.run, spot = this.root?.querySelector('[data-livespot]');
+        let clip = spot && this.readDoc().clips[this.sel], done = clip && !this.isRunning(clip.id) && this.finishedBox(clip.id);
+        if (done) {
+            // within the same redraw: a clip that is being watched plays on
+            spot.contains(done.el) || spot.appendChild(done.el);
+            return;
+        }
         if (spot && run && this.live?.kept == `${this.proj.film}/${run.key}/${run.version}` && !spot.contains(this.live.el)) {
             spot.appendChild(this.live.el);
+        }
+    },
+
+    /** The box with the finished clip, while the clip shows that version or a [next]; else null. */
+    finishedBox(clipId) {
+        let box = this.finished?.[clipId], view = this.takesOf(clipId).view;
+        return box && box.proj === this.proj && this.version(clipId, box.version) && (view == box.version || !this.isVersion(view)) ? box : null;
+    },
+
+    /** The run's preview box changes to its finished clip, in the same place and size. It stands still until play is clicked. */
+    async finishLive(run, v) {
+        let live = this.live;
+        if (live?.kept != `${this.proj.film}/${run.key}/${run.version}`) {
+            return;
+        }
+        this.live = null;
+        if (!v) {
+            live.el.remove();
+            return;
+        }
+        let all = this.finished ??= {};
+        for (let [id, old] of Object.entries(all)) {
+            if (id == run.clip || old.proj !== this.proj) {
+                old.url && URL.revokeObjectURL(old.url);
+                delete all[id];
+            }
+        }
+        let box = all[run.clip] = { proj: this.proj, version: v.version, el: live.el };
+        live.el.querySelector('button').remove();
+        try {
+            let url = await this.blobUrl(`${v.folder}\\clip.mp4`);
+            if (all[run.clip] !== box) {
+                URL.revokeObjectURL(url);
+                return;
+            }
+            box.url = url;
+            let video = document.createElement('video');
+            video.controls = true;
+            video.preload = 'auto';
+            video.muted = !!this.proj.noSound;
+            video.style.maxWidth = live.el.querySelector('img').style.maxWidth;
+            // the last preview stays until the clip can be shown
+            video.addEventListener('loadeddata', () => live.el.replaceChildren(video), { once: true });
+            video.addEventListener('error', () => this.fail(`MoviePanel: the finished clip ${this.shortName(v.version)} could not be shown.`), { once: true });
+            video.src = url;
+        }
+        catch (e) {
+            this.fail(`MoviePanel: the finished clip ${this.shortName(v.version)} could not be shown: ${e.message}`);
         }
     },
 
@@ -1706,6 +1759,7 @@ Object.assign(VSPanelUI.prototype, {
     /** The run is over, v = its finished version or null when it was stopped or failed. A [next] written meanwhile moves into the fields. */
     async runEnded(run, v) {
         let proj = this.proj, t = proj.takes?.[run.clip];
+        this.finishLive(run, v);
         proj.run = null;
         if (t) {
             if (v) {

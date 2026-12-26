@@ -1869,6 +1869,7 @@ class VSPanelUI {
         if (this.big?.clip) {
             this.closeBig(); // a clip would go on playing unseen
         }
+        this.root.querySelectorAll('.vsp-live video').forEach(v => v.pause());
         this.keepBoxHeights();
         this.root.querySelector('.vsp-pop')?.remove();
         this.root.classList.remove('show');
@@ -3553,6 +3554,7 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         if (t.dataset.nosound) {
             this.proj.noSound = t.checked; // kept in the project's file
             this.big?.el.querySelectorAll('video').forEach(v => v.muted = t.checked);
+            Object.values(this.finished || {}).forEach(box => box.el.querySelectorAll('video').forEach(v => v.muted = t.checked));
             this.markDirty();
             return;
         }
@@ -3892,7 +3894,7 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
             }
             let mine = v => this.root.contains(v) || !!v.closest('#image_fullview_modal'); // Swarm's full view, opened from the panel
             if (mine(video)) {
-                document.querySelectorAll('video, audio').forEach(v => !mine(v) && !v.paused && v.pause());
+                document.querySelectorAll('video, audio').forEach(v => v !== video && !v.paused && v.pause()); // one sound at a time
             }
             else {
                 video.pause();
