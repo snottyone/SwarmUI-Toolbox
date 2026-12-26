@@ -38,6 +38,7 @@ public static class VSPanelClips
         API.RegisterAPICall(VSPanelClipFrame, true, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelClipEnd, true, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelFilmSearch, false, Toolbox.PermUse);
+        API.RegisterAPICall(VSPanelFilmArchive, false, Toolbox.PermUse);
     }
 
     /// <summary>The file name of a version's last frame. It carries clip and version: a clip names its pictures by file name alone.</summary>
@@ -195,6 +196,45 @@ public static class VSPanelClips
         catch (Exception ex)
         {
             return VSPanel.Error($"the films could not be looked for: {ex.Message}");
+        }
+    }
+
+    /// <summary>API route: where a film of Swarm's output is in the archive (owner 2026-12-26: "monthly archiving of files on both pcs / backup of
+    /// month's starred and raw, starred stays, raw goes", "the monthly backup including the transfer of any acdsee flags set is done by a
+    /// script / so you have a record of where each file is now"). The archive keeps the output folder's own paths under its own root (Setup,
+    /// Movie Panel, Film archive folder), so the film is at the same path there. Asks only whether the two files exist; writes nothing.</summary>
+    [API.APIDescription("Says where a film of the output folder is in the archive folder. Reads only.", "\"folder\": \"...\", \"raw\": \"full path or empty\", \"starred\": \"full path or empty\"")]
+    public static async Task<JObject> VSPanelFilmArchive(Session session,
+        [API.APIParameter("The film's path in the output folder, as raw/2026/2026-12/2026-12-26/name.mp4.")] string path)
+    {
+        string root = ToolboxSettings.Get().FilmArchive ?? "";
+        if (root.Length == 0)
+        {
+            return new JObject() { ["folder"] = "", ["raw"] = "", ["starred"] = "" };
+        }
+        path = (path ?? "").Replace('\\', '/').TrimStart('/');
+        if (path.StartsWith("Starred/"))
+        {
+            path = path["Starred/".Length..];
+        }
+        if (path.Length == 0 || path.Split('/').Any(p => p == ".." || p == "." || p.Length == 0) || path.Contains(':'))
+        {
+            return VSPanel.Error($"'{path}' is not a path in the output folder.");
+        }
+        try
+        {
+            if (!Directory.Exists(root))
+            {
+                return VSPanel.Error($"the film archive folder {root} (Setup, Movie Panel) cannot be reached from this Swarm's PC.");
+            }
+            string raw = Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar));
+            string starred = Path.Combine(root, "Starred", path.Replace('/', Path.DirectorySeparatorChar));
+            await Task.CompletedTask;
+            return new JObject() { ["folder"] = root, ["raw"] = File.Exists(raw) ? raw : "", ["starred"] = File.Exists(starred) ? starred : "" };
+        }
+        catch (Exception ex)
+        {
+            return VSPanel.Error($"the film archive folder {root} could not be looked into: {ex.Message}");
         }
     }
 

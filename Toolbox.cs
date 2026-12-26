@@ -493,6 +493,9 @@ public class ToolboxSettings
     /// <summary>Pic box model nicknames.</summary>
     public List<ModelNick> ModelNicks = [];
 
+    /// <summary>MoviePanel: the folder this Swarm's output is archived to (it holds raw and Starred as the output folder does). Empty: none.</summary>
+    public string FilmArchive = "";
+
     /// <summary>Path of the settings file.</summary>
     public static string FilePath => Utilities.CombinePathWithAbsolute(Program.DataDir, "Toolbox.json");
 
@@ -569,6 +572,7 @@ public class ToolboxSettings
             PairsOn = json.Value<bool?>("pairs_on") ?? true,
             ColoursOn = json.Value<bool?>("colours_on") ?? true,
             Presets = CurrentPresets, // the setup the browser got had them already
+            FilmArchive = json.Value<string>("film_archive") ?? "",
             Pairs = []
         };
         if (json["picbox_labels"] is JArray labels)
@@ -626,6 +630,7 @@ public class ToolboxSettings
             nick.Nick = (nick.Nick ?? "").Trim();
         }
         ModelNicks = [.. ModelNicks.Where(n => n.Model.Length > 0 && n.Nick.Length > 0)];
+        FilmArchive = (FilmArchive ?? "").Trim().Trim('"').TrimEnd('\\', '/');
     }
 
     /// <summary>Null when the pairs are usable, else what is wrong.</summary>
@@ -704,7 +709,8 @@ public class ToolboxSettings
             ["colours_on"] = ColoursOn,
             ["pairs"] = new JArray(Pairs.Select(p => new JObject() { ["name_a"] = p.NameA, ["text_a"] = p.TextA, ["name_b"] = p.NameB, ["text_b"] = p.TextB, ["name_c"] = p.NameC, ["on"] = p.On, ["own"] = p.Own })),
             ["picbox_labels"] = new JArray(PicBoxLabels.Select(l => new JObject() { ["word"] = l.Word, ["colour"] = l.Colour })),
-            ["model_nicks"] = new JArray(ModelNicks.Select(n => new JObject() { ["model"] = n.Model, ["nick"] = n.Nick }))
+            ["model_nicks"] = new JArray(ModelNicks.Select(n => new JObject() { ["model"] = n.Model, ["nick"] = n.Nick })),
+            ["film_archive"] = FilmArchive
         };
     }
 }

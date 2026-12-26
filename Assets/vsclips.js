@@ -1051,11 +1051,35 @@ Object.assign(VSPanelUI.prototype, {
         return m && !m[2].startsWith('Starred/') ? `${m[1]}Starred/${m[2]}` : null;
     },
 
-    /** Is the film starred = is its file in Starred. Asked once, again after its star was clicked or it was opened in Swarm's view. */
+    /** Where a film is now and whether it is starred, asked once (again after its star was clicked or it was opened in Swarm's view). Three
+     * places, in this order: where it was saved (raw), Swarm's Starred copy, and the archive (owner 2026-12-26: "monthly archiving of files
+     * on both pcs / backup of month's starred and raw, starred stays, raw goes"; the archive keeps the same paths under its own folder, set
+     * in the Toolbox's Setup). An archived film is starred when the archive has its Starred copy: the star goes into the archive with it. */
+    filmPlace(film) {
+        this.places = this.places || {};
+        return this.places[film.id] ??= (async () => {
+            let star = this.starredUrl(film.src), there = await this.fileThere(film.src), starred = !!star && await this.fileThere(star);
+            if (there || starred) {
+                return { src: there ? film.src : star, starred };
+            }
+            let path = `${getImageFullSrc(film.src) || ''}`;
+            try {
+                path = decodeURIComponent(path);
+            }
+            catch (e) {
+                // a name with a % of its own: it is the path as it is
+            }
+            let d = await this.request('VSPanelFilmArchive', { path });
+            if (d.raw || d.starred) {
+                return { archive: d.raw || d.starred, starred: !!d.starred };
+            }
+            return { gone: `${path} is not in Swarm's output folder any more, and ${d.folder ? `not in the film archive folder ${d.folder} either` : 'no film archive folder is set (Toolbox Setup, Movie Panel)'}` };
+        })();
+    },
+
+    /** Is the film starred. */
     filmStarred(film) {
-        this.stars = this.stars || {};
-        let url = this.starredUrl(film.src);
-        return this.stars[film.id] ??= url ? this.fileThere(url) : Promise.resolve(false);
+        return this.filmPlace(film).then(p => !!p.starred);
     },
 
     filmVersion(c) {
@@ -1077,7 +1101,7 @@ Object.assign(VSPanelUI.prototype, {
             let tiles = open ? `<div class="vsp-ftiles">${(f.clips || []).map((c, i) => `<div class="vsp-ftile" data-filmclip="${f.id}/${i}" title="Clip ${i + 1}, ${this.shortName(c.version)}, as it is in this film. Click to play it"><img data-ftile="${f.id}/${i}" alt="" draggable="false"><small>Clip ${i + 1} · ${this.shortName(c.version)}</small></div>`).join('')}</div>` : '';
             return `<div class="vsp-filmcard" data-film="${f.id}"><div class="fc"><span class="arrow" data-filmopen="${f.id}" title="${open ? 'Hides' : 'Shows'} the clips this film was made from">${open ? '▾' : '▸'}</span>`
                 + `<img data-filmstill="${f.id}" alt="" draggable="false" title="Opens the film at its real size"><div class="ft"><input type="text" data-filmlabel="${f.id}" value="${this.esc(f.label || '')}" placeholder="label…" spellcheck="false">`
-                + `<small>Film · ${this.filmTime(f.time)}${f.length ? ` · ${this.esc(f.length)}` : ''}${n ? ` · ${n == 1 ? 'Clip 1' : `Clips 1–${n}`}` : ''}</small></div>`
+                + `<small>Film · ${this.filmTime(f.time)}${f.length ? ` · ${this.esc(f.length)}` : ''}${n ? ` · ${n == 1 ? 'Clip 1' : `Clips 1–${n}`}` : ''}<span data-filmplace="${f.id}"></span></small></div>`
                 + `<span class="vsp-fstar" data-filmstar="${f.id}" title="Star, as Swarm's own: the film is kept in its Starred folder">☆</span></div>${tiles}</div>`;
         }).join('');
     },
@@ -1104,10 +1128,16 @@ Object.assign(VSPanelUI.prototype, {
         });
         root.querySelectorAll('[data-filmstar]').forEach(star => {
             let f = film(star.dataset.filmstar);
-            f && this.filmStarred(f).then(on => {
-                star.textContent = on ? '★' : '☆';
-                star.classList.toggle('on', on);
-            });
+            let place = root.querySelector(`[data-filmplace="${star.dataset.filmstar}"]`);
+            f && this.filmPlace(f).then(p => {
+                star.textContent = p.starred ? '★' : '☆';
+                star.classList.toggle('on', !!p.starred);
+                if (p.archive) {
+                    star.title = `This film is in the archive, with the star it had when it was archived. Swarm's star only works on films in its output folder.`;
+                    place && (place.textContent = ' · archived');
+                    place && (place.title = p.archive);
+                }
+            }, e => this.fail(`MoviePanel: where a film is now could not be asked: ${e.message}`));
         });
     },
 
@@ -1186,6 +1216,35 @@ Object.assign(VSPanelUI.prototype, {
         throw new Error(`${decodeURIComponent(f.src)} is not there any more`);
     },
 
+    /** An archived film at its real size, in the panel's own view: Swarm's view only shows files of its output folder. */
+    async playArchived(f, path) {
+        this.closeBig();
+        let el = document.createElement('div');
+        el.className = 'vsp-big';
+        el.innerHTML = `<div class="bh"><span>${f.label ? `${this.esc(f.label)} · ` : ''}Film · ${this.filmTime(f.time)} · archived · ${this.esc(path)}</span></div>`
+            + `<div class="bm"><video controls></video><div class="vsp-wait">reading the film from the archive…</div></div>`;
+        let big = this.big = { el, proj: this.proj, urls: [] };
+        let video = el.querySelector('video'), wait = el.querySelector('.vsp-wait');
+        el.addEventListener('mousedown', e => e.target.tagName != 'VIDEO' && e.preventDefault());
+        this.lightbox(el);
+        try {
+            let url = await this.blobUrl(path);
+            if (this.big !== big) {
+                URL.revokeObjectURL(url);
+                return;
+            }
+            big.urls = [url];
+            wait.remove();
+            video.muted = !!this.proj.noSound;
+            video.src = url;
+            video.play().catch(() => {}); // the browser wants a click first: the controls are there
+        }
+        catch (e) {
+            wait.remove();
+            this.fail(`MoviePanel: the archived film could not be played: ${e.message}`);
+        }
+    },
+
     /** A film at its real size: Swarm's own full view over the panel, with Swarm's buttons under it, its Star among them. */
     async showFilm(id) {
         let f = (this.proj.films || []).find(x => x.id == id);
@@ -1193,16 +1252,25 @@ Object.assign(VSPanelUI.prototype, {
             return;
         }
         try {
-            let src = await this.filmSrc(f), meta = JSON.parse(f.metadata || '{}');
-            delete this.stars?.[f.id];
-            meta.is_starred = await this.filmStarred(f);
+            delete this.places?.[f.id];
+            let place = await this.filmPlace(f), meta = JSON.parse(f.metadata || '{}');
+            if (place.gone) {
+                throw new Error(place.gone);
+            }
+            if (place.archive) {
+                this.render(true);
+                await this.playArchived(f, place.archive);
+                return;
+            }
+            let src = place.src;
+            meta.is_starred = place.starred;
             this.closeBig();
             imageFullView.showImage(src, JSON.stringify(meta));
             // the star may be clicked in that view: the card asks again when the view is closed
             let look = setInterval(() => {
                 if (!imageFullView.isOpen()) {
                     clearInterval(look);
-                    delete this.stars?.[f.id];
+                    delete this.places?.[f.id];
                     this.render(true);
                 }
             }, 500);
@@ -1219,8 +1287,17 @@ Object.assign(VSPanelUI.prototype, {
             return;
         }
         try {
-            let d = await this.request('ToggleImageStarred', { path: getImageFullSrc(await this.filmSrc(f)) });
-            (this.stars ??= {})[f.id] = Promise.resolve(!!d.new_state);
+            delete this.places?.[f.id];
+            let place = await this.filmPlace(f);
+            if (place.gone) {
+                throw new Error(place.gone);
+            }
+            if (place.archive) {
+                this.render(true);
+                throw new Error(`the film is in the archive (${place.archive}), ${place.starred ? 'starred' : 'not starred'} as it was when it was archived. Swarm's star only works on films in its output folder`);
+            }
+            await this.request('ToggleImageStarred', { path: getImageFullSrc(place.src) });
+            delete this.places[f.id];
             this.render(true);
         }
         catch (e) {

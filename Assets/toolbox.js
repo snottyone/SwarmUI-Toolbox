@@ -146,6 +146,7 @@ class ToolboxUI {
                 <li class="nav-item"><a class="nav-link toolbox-setup-tab" data-page="generate" href="#">Generate</a></li>
                 <li class="nav-item"><a class="nav-link toolbox-setup-tab" data-page="prompt" href="#">Prompt</a></li>
                 <li class="nav-item"><a class="nav-link toolbox-setup-tab" data-page="picbox" href="#">Pic Box</a></li>
+                <li class="nav-item"><a class="nav-link toolbox-setup-tab" data-page="movie" href="#">Movie Panel</a></li>
             </ul>
             <div class="modal-body toolbox-modal-body">
                 <div class="toolbox-setup-page" data-page="generate">
@@ -182,6 +183,11 @@ class ToolboxUI {
                     <tbody id="toolbox_nicks_body"></tbody>
                 </table>
                 <button class="basic-button" id="toolbox_nick_add">Add nickname</button>
+                </div>
+                <div class="toolbox-setup-page" data-page="movie">
+                <h6 class="toolbox-section">Film archive folder</h6>
+                <div class="toolbox-hint">The folder this Swarm's output is archived to, as this Swarm's PC reaches it. It holds raw and Starred like the output folder does. A film that is no longer in the output folder is looked for there, at the same path. Empty: no archive.</div>
+                <input type="text" class="auto-text" id="toolbox_film_archive" style="width:100%" spellcheck="false" autocomplete="off">
                 </div>
             </div>
             <div class="modal-footer">
@@ -320,6 +326,7 @@ class ToolboxUI {
             for (let nick of s.model_nicks || []) {
                 this.addSimpleRow('toolbox_nicks_body', nick, ['model', 'nick']);
             }
+            getRequiredElementById('toolbox_film_archive').value = s.film_archive || '';
             getRequiredElementById('toolbox_setup_error').textContent = '';
             $('#toolbox_setup_modal').modal('show');
         }, 0, e => showError(e));
@@ -348,7 +355,8 @@ class ToolboxUI {
             pairs_on: getRequiredElementById('toolbox_pairs_on').checked,
             pairs: pairs,
             picbox_labels: this.readRows('toolbox_labels_body'),
-            model_nicks: this.readRows('toolbox_nicks_body')
+            model_nicks: this.readRows('toolbox_nicks_body'),
+            film_archive: getRequiredElementById('toolbox_film_archive').value
         };
         let error = getRequiredElementById('toolbox_setup_error');
         error.textContent = 'saving...';
