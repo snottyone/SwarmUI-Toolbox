@@ -1321,7 +1321,7 @@ class VSPanelUI {
             starts: doc.clips.map(c => this.proj.starts?.[c.id] || null),
             seeds: doc.clips.map(c => this.proj.seeds?.[c.id] || null),
             enabled: doc.clips.map(c => !!this.proj.enabled?.[c.id]),
-            approved: doc.clips.map(c => !!this.proj.approved?.[c.id]),
+            approved: doc.clips.map(c => this.proj.approved?.[c.id] || false), // the approved version's name; true in saves before 2026-12-26
             clips: doc.clips.map(c => this.proj.fields[c.id] || { template: this.RAW, raw: this.clipBody(doc.clips.indexOf(c)) || '' }),
             videostages: vs,
             prompt: this.promptInput().value
@@ -1873,7 +1873,7 @@ class VSPanelUI {
                     proj.enabled[clip.id] = true;
                 }
                 if (file.approved?.[i]) {
-                    proj.approved[clip.id] = true;
+                    proj.approved[clip.id] = file.approved[i];
                 }
             });
             if (file.run && proj.takes) {

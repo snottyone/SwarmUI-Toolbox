@@ -150,6 +150,7 @@ body:has(#vsp.show) #center_toast { z-index: 1060; }
 #vsp .vsp-en { padding: 1px 7px; border: 1px solid var(--light-border, #3f3f46); border-radius: 5px; font-size: 12px; color: var(--text-soft, #aaa); cursor: pointer; user-select: none; }
 #vsp .vsp-en.on { background: #1f6feb; border-color: #1f6feb; color: #fff; }
 #vsp .vsp-en.approved, #vsp .vsp-btn.approved { background: #2ea043; border-color: #2ea043; color: #fff; }
+#vsp .vsp-en.wasapproved, #vsp .vsp-btn.wasapproved { background: none; border: 1px solid #ffb000; color: #ffb000; }
 #vsp .vsp-running { color: #7fc8ff; }
 #vsp .vsp-old, #vsp .vsp-amber { color: #ffb000; }
 #vsp .vsp-takes { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }

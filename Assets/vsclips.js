@@ -1374,23 +1374,62 @@ Object.assign(VSPanelUI.prototype, {
     // ---------- Approve, as in the Comfy timeline (owner 2026-12-24: "why is there no \"approved\""): the clip is done. No Make button touches it,
     // and its seed is locked to the approved version's. ----------
 
-    /** Approved, and its ticked version is still there. */
-    isApproved(clipId) {
-        return !!this.proj.approved?.[clipId] && !!this.picked(clipId);
+    /** The version a clip's approval is for, or null. A project saved before 2026-12-26 only says "approved": that was its ticked version. */
+    approvedVersion(clipId) {
+        let on = this.proj.approved, a = on?.[clipId];
+        if (a === true) {
+            let pick = this.takesOf(clipId).pick;
+            a = this.isVersion(pick) ? on[clipId] = pick : null;
+        }
+        return a || null;
+    },
+
+    /** Approved: its approved version is there, has the tick, and is not outdated. An approval is off while its clip is outdated and comes back
+     * when what made it outdated is put back (owner 2026-12-26, about "outdated" beside "Approved": "i think that they should lose their
+     * approved status with being outdated", "i would expect it to REVERT to approve only if i revert the change that caused 'outdated'"). */
+    isApproved(clipId, doc) {
+        let a = this.approvedVersion(clipId);
+        if (!a || !this.picked(clipId) || this.takesOf(clipId).pick != a) {
+            return false;
+        }
+        doc ??= this.readDoc();
+        let i = doc.clips.findIndex(c => c.id == clipId);
+        return i >= 0 && !this.outdated(i, doc);
+    },
+
+    /** Was approved and is not now: why, for the card. Null when it is approved or never was. */
+    approvalOff(clipId, doc) {
+        let a = this.approvedVersion(clipId);
+        if (!a || this.isApproved(clipId, doc)) {
+            return null;
+        }
+        doc ??= this.readDoc();
+        let i = doc.clips.findIndex(c => c.id == clipId), name = this.shortName(a), v = this.version(clipId, a);
+        if (!v?.done) {
+            return `${name} was approved and is gone`;
+        }
+        if (this.takesOf(clipId).pick != a) {
+            return `${name} was approved and does not have the \u2713 now. Approved again when ${name} has the \u2713`;
+        }
+        return `${name} was approved and is outdated: it ${this.outdated(i, doc)}. Approved again when that is put back`;
     },
 
     toggleApproved(clipId) {
-        let on = this.proj.approved ??= {}, i = this.readDoc().clips.findIndex(c => c.id == clipId);
-        if (this.isApproved(clipId)) {
-            delete on[clipId];
+        let on = this.proj.approved ??= {}, doc = this.readDoc(), i = doc.clips.findIndex(c => c.id == clipId);
+        if (this.approvedVersion(clipId)) {
+            delete on[clipId]; // approved, or was approved: off for good
         }
         else {
-            let v = this.picked(clipId), seed = v?.info?.made?.seed;
+            let v = this.picked(clipId), seed = v?.info?.made?.seed, why = v && this.outdated(i, doc);
             if (!v) {
                 this.fail(`MoviePanel: Clip ${i + 1} has no finished version to approve.`);
                 return;
             }
-            on[clipId] = true;
+            if (why) {
+                this.fail(`MoviePanel: Clip ${i + 1} is outdated (it ${why}) and cannot be approved as it is.`);
+                return;
+            }
+            on[clipId] = v.version;
             if (seed >= 0) {
                 (this.proj.seeds ??= {})[clipId] = { seed, lock: true };
             }
@@ -1400,7 +1439,10 @@ Object.assign(VSPanelUI.prototype, {
     },
 
     approveHtml(clip) {
-        let on = this.isApproved(clip.id), v = this.picked(clip.id);
+        let on = this.isApproved(clip.id), v = this.picked(clip.id), off = this.approvalOff(clip.id);
+        if (off) {
+            return `<button class="vsp-btn wasapproved" data-approve="${clip.id}" title="${this.esc(off)}. Click to take the approval off for good">was approved</button>`;
+        }
         return `<button class="vsp-btn${on ? ' approved' : ''}" data-approve="${clip.id}" title="${on ? 'Approved: no Make button makes this clip again. Click to take the approval off' : v ? `Approves ${this.shortName(v.version)} (the ticked version): no Make button makes this clip again, and its seed is locked` : 'Needs a finished version'}">${on ? 'Approved ✓' : 'Approve'}</button>`;
     },
 
@@ -1422,6 +1464,10 @@ Object.assign(VSPanelUI.prototype, {
     enabledHtml(clip) {
         if (this.isApproved(clip.id)) {
             return `<span class="vsp-en approved" data-approve="${clip.id}" title="Approved: no Make button makes this clip again. Click to take the approval off">Approved</span>`;
+        }
+        let off = this.approvalOff(clip.id);
+        if (off) {
+            return `<span class="vsp-en wasapproved" data-approve="${clip.id}" title="${this.esc(off)}. Click to take the approval off for good">was approved</span>`;
         }
         let on = !!this.proj.enabled?.[clip.id];
         return `<span class="vsp-en${on ? ' on' : ''}" data-enclip="${clip.id}" title="${on ? 'Enabled: Make enabled clips makes a new version of this clip. Click to switch off' : 'Disabled: Make enabled clips leaves this clip alone. Click to switch on'}">${on ? 'Enabled' : 'Disabled'}</span>`;
@@ -1875,6 +1921,10 @@ Object.assign(VSPanelUI.prototype, {
         if (t) {
             if (v) {
                 t.pick = v.version;
+                // made again while its approval was off: the new version is one that was never approved
+                if (proj.approved?.[run.clip]) {
+                    delete proj.approved[run.clip];
+                }
             }
             let next = t.drafts.find(d => d.pencil == run.version);
             if (next) {
