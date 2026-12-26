@@ -400,7 +400,9 @@ Object.assign(VSPanelUI.prototype, {
     /** Under Action: the parts of a spoken line as fields, in the order H3 writes them (owner 2026-12-26 about the text that stood here: "that's
      * a help file, not a syntax"). "+ Line" writes the line into Action. How is free text (owner: "'how' is filled with EXAMPLES, 'it only
      * understands the following FIVE words' is pure invention"); the one fixed wording of H3's guide, the off-screen voiceover, is a tick box.
-     * The fields are the panel's, not the project's: they change nothing until "+ Line". */
+     * The fields are the panel's, not the project's: they change nothing until "+ Line". They and the project's Speakers list are one
+     * block that folds, right under Action (owner 2026-12-26: "that needs to be collapsible", and about the list that stood below the final
+     * prompt: "the final prompt block is squeezed BETWEEN the speech block parts, because that makes sense to noone"). */
     sayLineHtml() {
         let list = this.proj.speakers || [], say = this.say ??= { who: '', how: 'says', voiceover: false, lang: '', words: '' };
         let whos = list.map(s => ({ v: s.id, l: `${s.id} ${s.who || ''}`.trim() }));
@@ -420,7 +422,7 @@ Object.assign(VSPanelUI.prototype, {
         }
         let lang = say.lang || list.find(s => s.id == say.who.split(',')[0])?.language || 'English';
         let how = say.voiceover ? 'says in an off-screen voiceover' : say.how;
-        return `<div class="vsp-sayrow">`
+        let row = `<div class="vsp-sayrow">`
             + `<div class="vsp-f"><label>Who</label><select data-say="who" title="Who speaks, from the Speakers list below. The voice is written at a speaker's first line in the clip.">${this.opts(whos, say.who)}</select></div>`
             + `<div class="vsp-f"><label>How</label><input type="text" data-say="how" value="${this.esc(how)}" placeholder="says"${say.voiceover ? ' disabled' : ''} title="Written between the speaker and the words, exactly as you type it"></div>`
             + `<div class="vsp-f"><label>Language</label><select data-say="lang" title="The language tag of this line. It starts on the speaker's own language.">${this.opts([...this.LANGUAGES, { v: '\u0001', l: 'type own…' }], lang)}</select></div>`
@@ -429,6 +431,7 @@ Object.assign(VSPanelUI.prototype, {
             + `<div class="vsp-saybtns"><button class="vsp-btn small" data-act="sayline" title="Writes the line into Action where the cursor was, else at its end">+ Line</button>`
             + `<button class="vsp-btn small" data-act="saytag" data-tag="cutoff" title="Writes &lt;cutoff&gt; into Action at the cursor: the end of the video cuts the speech off there">&lt;cutoff&gt;</button>`
             + `<button class="vsp-btn small" data-act="saytag" data-tag="scenetrans" title="Writes &lt;scenetrans&gt; into Action at the cursor: a line that crosses a cut, at the connecting point in both parts">&lt;scenetrans&gt;</button></div></div>`;
+        return this.fold('speech', 'Speech', list.length ? list.map(s => `${s.id} ${s.who || ''}`.trim()).join(', ') : 'no speaker yet', row + this.speakersHtml());
     },
 
     /** One of the fields under Action was changed. */
@@ -483,8 +486,6 @@ Object.assign(VSPanelUI.prototype, {
         let { box, at } = spot;
         if (!this.proj.speakers?.length) {
             this.newSpeaker();
-            this.folds.speakers = true;
-            this.saveJson('vsp_folds', this.folds);
         }
         let list = this.proj.speakers, who = say.who.split(',').map(id => list.find(s => s.id == id)).filter(s => s);
         if (!who.length) {
@@ -553,17 +554,16 @@ Object.assign(VSPanelUI.prototype, {
         this.render(true);
     },
 
-    /** The project's speakers, under the clip's prompt: they belong to the project, so they are the same list whichever clip is selected. */
-    speakersSection() {
+    /** The project's speakers, in the Speech block under its line fields. They belong to the project: the same list whichever clip is selected. */
+    speakersHtml() {
         let list = this.proj.speakers || [];
         let rows = list.map(s => `<div class="vsp-spk"><b>${s.id}</b>`
             + `<input type="text" data-spk="${s.id}:who" value="${this.esc(s.who)}" placeholder="who: the young woman" title="Who speaks, as H3 is to name them">`
             + `<input type="text" data-spk="${s.id}:voice" value="${this.esc(s.voice)}" placeholder="voice: quiet, breathy" title="The voice in words (pitch, timbre, speed, accent). Written as: with a ... voice">`
             + `<select data-spk="${s.id}:language" title="The language + Line writes into the line">${this.opts([...this.LANGUAGES, { v: '\u0001', l: 'type own…' }], s.language || 'English')}</select>`
             + `<span class="vsp-x" data-delspk="${s.id}" title="Delete speaker">✕</span></div>`).join('');
-        let inner = rows + `<button class="vsp-btn small" data-act="addspeaker" style="margin-top:4px">+ Add speaker</button>`
-            + `<div class="vsp-hint" style="margin-top:6px">+ Line under Action writes a line with this description, voice and language. Lines already in Action stay as they are when something is changed here.</div>`;
-        return this.fold('speakers', `Speakers · ${list.length} (project)`, list.map(s => `${s.id} ${s.who}`).join(', '), inner, false);
+        return `<div class="vsp-saysub">Speakers · ${list.length} (project)</div>` + rows + `<button class="vsp-btn small" data-act="addspeaker" style="margin-top:4px">+ Add speaker</button>`
+            + `<div class="vsp-hint" style="margin-top:6px">+ Line writes a line with this description, voice and language. Lines already in Action stay as they are when something is changed here.</div>`;
     },
 
     // ---------- state ----------
