@@ -3109,7 +3109,9 @@ class VSPanelUI {
                 + doc.clips.slice(first, last + 1).map((c, k) => (k ? this.joinRow(doc.clips[first + k - 1], first + k - 1) : '') + this.clipCard(c, first + k, doc)).join('') + (last > first ? '</div>' : '');
             i = last;
         }
-        let left = this.cols.left || 330, mid = this.cols.mid || 640;
+        // column 3 has its own width now, column 4 (project pictures) takes the rest of the window (owner 2026-12-26: "the picbox thing needs to
+        // go from where it is (C1 bottom) anyway", "column 3 has open space to the right of it")
+        let left = this.cols.left || 330, mid = this.cols.mid || 640, right = this.cols.right || 620;
         this.page.innerHTML = `<div class="vsp-head"><span class="vsp-title">MoviePanel</span>`
             + `<button class="vsp-btn" data-act="new">New</button><button class="vsp-btn" data-act="open">Open…</button><button class="vsp-btn" data-act="save">Save</button><button class="vsp-btn" data-act="saveas">Save as…</button><button class="vsp-btn" data-act="workflow" title="Saves the project as a ComfyUI workflow with locked joins (node pack ComfyUI-H3-TimelineLongVideos) into the Comfy tab's Workflows bar">Save as Comfy workflow</button>`
             + `<span class="vsp-soft vsp-projname">${this.projLabel()}</span><span class="vsp-sep"></span><span class="vsp-soft">${this.esc(this.outputSeconds(doc))}</span>`
@@ -3117,13 +3119,16 @@ class VSPanelUI {
             + `<div data-filmspot="1"></div>`
             + `<div class="vsp-cols"><div class="vsp-col" style="width:${left}px;flex:none"><h3 class="vsp-colhead">Clips</h3>${clips || '<div class="vsp-hint">no clips</div>'}`
             + `<div class="vsp-addrow"><select data-nexttmpl="1">${this.opts(this.TEMPLATES, next)}</select><button class="vsp-btn" data-act="addclip">+ Add clip</button>${doc.clips.length ? `<button class="vsp-btn" data-act="insertclip" title="A new clip right behind Clip ${this.sel + 1}, from the template chosen here, with Clip ${this.sel + 1}'s length, settings and LoRAs and no picture. It begins with a cut. To move a clip, drag its card.">+ Insert after Clip ${this.sel + 1}</button>` : ''}${doc.clips.length ? `<button class="vsp-btn" data-act="addcontinue" title="A new clip that goes on from Clip ${doc.clips.length}, with everything of it: prompt, length, settings, LoRAs and picture. The join is set to continue.">+ Continue</button>` : ''}</div>`
-            + `<h3 class="vsp-colhead" style="margin-top:18px">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
-            + `<button class="vsp-btn small" data-act="picbox" style="margin-top:6px" title="Pick pictures from the Pic box">Pic box…</button> <button class="vsp-btn small" data-act="addpics" style="margin-top:6px" title="Add pictures by their paths">Add…</button><div class="vsp-paste"><textarea rows="3" placeholder="Picture paths, one per line"></textarea><button class="vsp-btn small" data-act="addpaths">Add these</button></div></div>`
+            + `</div>`
             + `<div class="vsp-grip" data-grip="left"></div>`
             + `<div class="vsp-col" style="width:${mid}px;flex:none">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel + 1}</h3>${this.takesRow(clip, this.sel, doc)}<div class="vsp-own">${this.promptSection(clip, this.sel)}</div>${this.joinSection(clip, this.sel, doc)}` : '<div class="vsp-hint">Add a clip to start.</div>') + `</div>`
             + `<div class="vsp-grip" data-grip="mid"></div>`
-            + `<div class="vsp-right"><div class="vsp-col" style="flex:1">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel + 1} settings</h3><div class="vsp-own">${this.clipSettings(clip, this.sel)}${this.stagesSection(clip, doc)}${this.refsSection(clip, this.sel, doc)}${this.otherSections(clip, this.sel, doc)}</div>` : '')
-            + `<h3 class="vsp-colhead" style="margin-top:16px">For all clips</h3>${this.globalSections(doc)}</div></div></div>`;
+            + `<div class="vsp-right"><div class="vsp-col" style="width:${right}px;flex:none">` + (clip ? `<h3 class="vsp-colhead">Clip ${this.sel + 1} settings</h3><div class="vsp-own">${this.clipSettings(clip, this.sel)}${this.stagesSection(clip, doc)}${this.refsSection(clip, this.sel, doc)}${this.otherSections(clip, this.sel, doc)}</div>` : '')
+            + `<h3 class="vsp-colhead" style="margin-top:16px">For all clips</h3>${this.globalSections(doc)}</div>`
+            + `<div class="vsp-grip" data-grip="right"></div><div class="vsp-col vsp-col4">`
+            + `<h3 class="vsp-colhead">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
+            + `<button class="vsp-btn small" data-act="picbox" style="margin-top:6px" title="Pick pictures from the Pic box">Pic box…</button> <button class="vsp-btn small" data-act="addpics" style="margin-top:6px" title="Add pictures by their paths">Add…</button><div class="vsp-paste"><textarea rows="3" placeholder="Picture paths, one per line"></textarea><button class="vsp-btn small" data-act="addpaths">Add these</button></div>`
+            + `</div></div></div>`;
         if (this.big && this.big.proj !== this.proj) {
             this.closeBig(); // another project was opened
         }

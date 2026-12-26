@@ -92,6 +92,7 @@ body:has(#vsp.show) #center_toast { z-index: 1060; }
 #vsp .vsp-ref img { width: 120px; height: 68px; object-fit: contain; background: #111; border-radius: 4px; }
 #vsp .vsp-pic img, #vsp .vsp-ref img { cursor: zoom-in; }
 #vsp .vsp-right { flex: 1; min-width: 0; min-height: 0; position: relative; display: flex; }
+#vsp .vsp-col4 { flex: 1; min-width: 180px; }
 #vsp .vsp-big { position: fixed; inset: 0; z-index: 1045; display: flex; flex-direction: column; background: rgb(50 50 50 / .7); }
 #vsp .vsp-page { display: contents; }
 #vsp .vsp-big .bh { position: absolute; top: 0; left: 0; right: 0; z-index: 3; opacity: .35; display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 14px; color: var(--text-soft, #aaa); background: var(--background-panel, #202020); }
@@ -151,6 +152,7 @@ body:has(#vsp.show) #center_toast { z-index: 1060; }
 #vsp .vsp-en.on { background: #1f6feb; border-color: #1f6feb; color: #fff; }
 #vsp .vsp-en.approved, #vsp .vsp-btn.approved { background: #2ea043; border-color: #2ea043; color: #fff; }
 #vsp .vsp-en.wasapproved, #vsp .vsp-btn.wasapproved { background: none; border: 1px solid #ffb000; color: #ffb000; }
+#vsp .vsp-cardv .vsp-en.wasapproved { width: min-content; line-height: 1.15; text-align: center; } /* two lines: the card's text keeps its room */
 #vsp .vsp-running { color: #7fc8ff; }
 #vsp .vsp-old, #vsp .vsp-amber { color: #ffb000; }
 #vsp .vsp-takes { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
