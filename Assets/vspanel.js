@@ -3565,6 +3565,29 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         let state = { find: '', status: null };
         let pop = this.popup(`<span style="font-weight:600;white-space:nowrap">Pic box</span><span class="vsp-soft" style="white-space:nowrap">click a picture to add it to the project pictures</span>`
             + `<input type="text" class="vsp-pbfind" placeholder="Filter…" spellcheck="false"><span class="vsp-pbchips"></span>`, `<div class="pb"></div>`);
+        // A click beside the window closes it (owner 2026-12-26: "make the picbox window close when i click outside it, the close
+        // button is too far away"). That click does nothing else: what lies under it is not pressed.
+        let outside = false, away = e => {
+            if (!pop.isConnected) {
+                document.removeEventListener('mousedown', away, true);
+                document.removeEventListener('click', away, true);
+                return;
+            }
+            if (e.type == 'mousedown') {
+                outside = !pop.contains(e.target);
+            }
+            if (!outside) {
+                return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.type == 'click') {
+                pop.remove();
+                away(e);
+            }
+        };
+        document.addEventListener('mousedown', away, true);
+        document.addEventListener('click', away, true);
         let has = item => this.proj.pictures.includes(this.localPath(item.path));
         let draw = () => {
             let chip = (text, value, colour) => `<span class="vsp-pbchip${state.status === value ? ' on' : ''}" data-status="${value === null ? '\u0001' : this.esc(value)}"`
