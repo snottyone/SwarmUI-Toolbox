@@ -317,6 +317,86 @@ Object.assign(VSPanelUI.prototype, {
     /** The 11 languages H3's model page names as stable ("Additional languages are also supported to varying degrees"). */
     LANGUAGES: ['Arabic', 'Chinese', 'English', 'French', 'German', 'Italian', 'Japanese', 'Korean', 'Portuguese', 'Russian', 'Spanish'],
 
+    // ----- lines in the panel's earlier short form, S1 says: "words" (until 2026-12-26). Projects and kept versions hold them, so they are
+    // written for H3 exactly as when their clips were made: taking that out changed every such clip against its finished versions (owner
+    // 2026-12-26: "you retroactively fucked with my project, which is now useless BECAUSE ALL PROMPTS HAVE CHANGED"). Nothing writes a new
+    // line in this form, nothing shows it, and a line in it is never turned into another form. -----
+
+    /** S1 whispers: [German] "words" - the language is the speaker's own when none is given; it may also stand before the colon. */
+    speechRe() {
+        return /\b(S\d+(?:\s*,\s*S\d+)*)\s+([^:"“”„\n<>\[\]]{1,60}?)\s*(?:\[([^\]\n]*)\]\s*)?:\s*(?:\[([^\]\n]*)\]\s*)?["“„]([^"“”„\n]*)["“”]/g;
+    },
+
+    /** "german" -> "German", as H3's guide writes it. */
+    languageName(text) {
+        text = (text || '').trim();
+        return this.LANGUAGES.find(l => l.toLowerCase() == text.toLowerCase()) || text;
+    },
+
+    /** The IDs that the short lines in a text name. */
+    speakerIds(text) {
+        return [...new Set([...`${text || ''}`.matchAll(this.speechRe())].flatMap(m => m[1].split(',').map(s => s.trim())))];
+    },
+
+    /** One speaker or several as H3 names them; full = with the voice. */
+    speakerName(list, full) {
+        return list.map((s, k) => s.who + (full[k] && s.voice ? ` with a ${s.voice} voice` : '')).join(' and ');
+    },
+
+    /** Short lines -> H3's form. A line whose speaker is not in 'speakers' stays as typed. */
+    speakText(text, speakers) {
+        if (!text || !speakers || !Object.keys(speakers).length) {
+            return text;
+        }
+        let said = new Set();
+        return text.replace(this.speechRe(), (all, ids, verb, before1, before2, words, offset) => {
+            let list = ids.split(',').map(s => s.trim()), who = list.map(id => speakers[id]);
+            if (who.some(s => !s)) {
+                return all;
+            }
+            let name = this.speakerName(who, list.map(id => !said.has(id)));
+            list.forEach(id => said.add(id));
+            let before = text.slice(0, offset);
+            if (!before.trim() || /[.!?]["”']?\s+$/.test(before) || /\n\s*$/.test(before)) {
+                name = name[0].toUpperCase() + name.slice(1);
+            }
+            let line = `<d>[${this.languageName(before2) || this.languageName(before1) || who[0].language || 'English'}] ${words.trim()}</d>`, id = `(${list.join(',')})`;
+            if (verb.trim().toLowerCase() == 'voiceover') {
+                return `${name} ${id} says in an off-screen voiceover: ${line} while ${this.speakerName(who, [])}'s lips remain completely closed.`;
+            }
+            return `${name} ${id} ${verb.trim()}: ${line}`;
+        });
+    },
+
+    /** The clip's own copy (fields.speakers) of the speakers its earlier-form lines name. A copy the clip has is never changed: a line stays as
+     * it was made, whatever happens to the Speakers list. Only a speaker the clip has no copy of is taken from the list. */
+    keepSpeakers(f) {
+        if (!f || f.template == this.RAW) {
+            return;
+        }
+        let ids = this.speakerIds(f.values?.action), own = {};
+        for (let id of ids) {
+            let s = (this.proj.speakers || []).find(x => x.id == id);
+            if (f.speakers?.[id]) {
+                own[id] = f.speakers[id];
+            }
+            else if (s && (s.who || '').trim()) {
+                own[id] = { who: s.who.trim(), voice: (s.voice || '').trim(), language: (s.language || '').trim() };
+            }
+        }
+        if (Object.keys(own).length) {
+            f.speakers = own;
+        }
+        else {
+            delete f.speakers;
+        }
+    },
+
+    /** IDs in the clip's earlier-form lines that cannot be written out. */
+    unknownSpeakers(f) {
+        return f && f.template != this.RAW ? this.speakerIds(f.values?.action).filter(id => !f.speakers?.[id]) : [];
+    },
+
     /** Under Action, always in sight (owner 2026-12-26: "the syntax for dialogue is nowhere to be seen"). The first three are the guide's own examples. */
     sayLineHtml() {
         let list = this.proj.speakers || [], tip = 'Writes a spoken line into Action where the cursor is, else at its end';
@@ -1753,6 +1833,10 @@ Object.assign(VSPanelUI.prototype, {
             t.drafts.push({ id, snap: null, from: old.from });
             t.view = id;
         }
+        if (source?.speakers) {
+            made.speakers = JSON.parse(JSON.stringify(source.speakers)); // its earlier-form lines are written as in the clip they come from
+        }
+        this.keepSpeakers(made);
         this.proj.fields[clip.id] = made;
         this.writeClip(i);
         this.render(true);

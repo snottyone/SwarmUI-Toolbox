@@ -509,6 +509,9 @@ class VSPanelUI {
         if (field.kind == 'camera') {
             return this.cameraText(vals.camera, vals.amplitude, vals.speed, vals.camera_of);
         }
+        if (field.name == 'action') {
+            return this.speakText(vals.action ?? field.def, f.speakers); // only lines in the earlier short form are touched (vsclips.js)
+        }
         return vals[field.name] ?? field.def;
     }
 
@@ -663,14 +666,25 @@ class VSPanelUI {
             if (!vals) {
                 return;
             }
-            if (Object.keys(vals).every(k => `${f.values[k] ?? ''}` == vals[k])) {
-                return;
+            // a line in the earlier short form stays in Action as it is while the text still says the same
+            let blanks = t => `${t ?? ''}`.replace(/\s+/g, ' ').trim();
+            if (vals.action !== undefined && blanks(this.speakText(f.values.action ?? '', f.speakers)) == blanks(vals.action)) {
+                vals.action = f.values.action ?? '';
             }
-            Object.assign(f.values, vals);
-            this.markDirty();
+            let typedShort = this.speakerIds(body).length > 0; // typed into the text itself in the earlier form: written out below
+            if (Object.keys(vals).every(k => `${f.values[k] ?? ''}` == vals[k])) {
+                if (!typedShort) {
+                    return;
+                }
+            }
+            else {
+                Object.assign(f.values, vals);
+                this.markDirty();
+            }
+            this.keepSpeakers(f);
             // the same words with other blanks: the fields' own text takes its place, so nothing is marked as typed by hand
             let own = this.renderClip(f, continued), flat = t => t.replace(/\s+/g, '');
-            if (own != body && flat(own) == flat(body)) {
+            if (own != body && (typedShort || flat(own) == flat(body))) {
                 this.setClipBody(i, own);
             }
         });
@@ -2164,6 +2178,10 @@ class VSPanelUI {
         else {
             let text = this.templates[f.template] || '';
             inner += `<div class="vsp-grid" style="margin-top:6px">${this.fieldsOf(text).map(fl => this.fieldInput(fl, f, clip.id)).join('')}</div>`;
+            let unknown = this.unknownSpeakers(f);
+            if (unknown.length) {
+                inner += `<div class="vsp-warn">${unknown.join(', ')}: a line in Action is not in H3's form, and ${unknown.length == 1 ? 'this speaker is' : 'these speakers are'} not in the Speakers list below, or without a description there. It goes to H3 as it stands, and Make refuses the clip. + Line writes H3's form.</div>`;
+            }
             if (outside) {
                 inner += `<div class="vsp-warn">This clip's prompt has text that the fields cannot hold (lines or words outside the template). It is used as it stands here; the next change in a field above writes the fields' text over it.</div>`;
             }
@@ -3697,6 +3715,7 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         if (t.dataset.val !== undefined && f) {
             f.values = f.values || {};
             f.values[t.dataset.val] = t.value;
+            this.keepSpeakers(f);
             this.writeClip(this.sel);
             this.render(true);
             return;
