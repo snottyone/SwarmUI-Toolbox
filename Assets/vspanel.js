@@ -126,6 +126,57 @@ class VSPanelUI {
         }
     }
 
+    /** What a run changed in the project (owner 2026-12-26: "JUST finishing a running gen should NOT make me have to save again"). A project
+     * that was saved stays saved: the finished clip is written into its file, through the same call as Save (the file before it goes to
+     * History). With changes of the owner's that are not saved, or without a file, nothing is written and it stays unsaved.
+     * wasDirty = how it was before the run touched it. ended = false: the run begins; that is written when it ends or the project is left. */
+    runChanged(wasDirty, ended = true) {
+        let proj = this.proj;
+        if (wasDirty || !proj.name) {
+            this.markDirty();
+            return;
+        }
+        proj.dirty = false;
+        proj.runOpen = true;
+        this.saveProj();
+        if (ended) {
+            this.saveRun();
+        }
+    }
+
+    /** Writes the project into its file without a question. Resolves to false when that failed: said, and the project is unsaved then. */
+    saveRun() {
+        let proj = this.proj, name = proj.name, data, problems = this.saveProblems;
+        try {
+            data = JSON.stringify(this.projectFile(), null, 1);
+        }
+        catch (e) {
+            this.fail(`MoviePanel: the finished clip was not saved in ${name}: ${e.message}`);
+            this.markDirty();
+            return Promise.resolve(false);
+        }
+        finally {
+            this.saveProblems = problems;
+        }
+        proj.runOpen = false;
+        this.saveProj();
+        this.runSaves = (this.runSaves || Promise.resolve()).then(async () => { // one after the other
+            try {
+                await this.request('VSPanelSave', { name, data });
+                return true;
+            }
+            catch (e) {
+                this.fail(`MoviePanel: the finished clip was not saved in ${name}: ${e.message}`);
+                proj.dirty = true;
+                if (proj === this.proj) {
+                    this.markDirty();
+                }
+                return false;
+            }
+        });
+        return this.runSaves;
+    }
+
     // ---------- the panel's two fields ----------
 
     /** The panel's own fields for the clips and for the clip texts. They are not Swarm settings: only the panel reads and writes them, so
@@ -1138,7 +1189,7 @@ class VSPanelUI {
             this.proj.line = [];
         }
         if (!this.proj.dirty) {
-            return true;
+            return this.proj.runOpen ? await this.saveRun() : true;
         }
         let answer = await this.ask(`Save the changes to ${this.proj.name || 'this project'}?`, ['Save', 'Don\'t save', 'Cancel']);
         if (answer == 'Save') {
@@ -1291,9 +1342,11 @@ class VSPanelUI {
         }
         try {
             this.proj.note = note;
+            await this.runSaves; // a finished clip being written: this newer state comes after it
             let d = await this.request('VSPanelSave', { name, data: JSON.stringify(this.projectFile(), null, 1) });
             this.proj.name = d.name;
             this.proj.dirty = false;
+            this.proj.runOpen = false;
             this.saveProj();
             this.render();
             if (this.saveProblems.length) {

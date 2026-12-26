@@ -1464,7 +1464,7 @@ Object.assign(VSPanelUI.prototype, {
         this.seedUsed(entry.clip, c.seed);
         proj.run = { clip: entry.clip, key: t.key, version: d.version, folder: d.folder };
         this.quiet = 0;
-        this.markDirty();
+        this.runChanged(proj.dirty, false);
         let workflow = VSWorkflow.film({ clips: [c], files, pictures, width: size.width, height: size.height, shift, negative, folder: d.folder, from: before?.folder, fromVideo: before?.info.video ? before.info.made : null, soundOf: source?.folder });
         this.toSwarm(workflow, [c], { width: size.width, height: size.height, shift, files, keep: false, kept: `${proj.film}/${t.key}/${d.version}` });
         return true;
@@ -1547,7 +1547,7 @@ Object.assign(VSPanelUI.prototype, {
             let same = (this.versionsOf(clipId) || []).find(v => v.done && v.info?.video && this.printOf(v.info.snap.clip.initVideo) == this.printOf(src));
             if (same) {
                 t.pick = same.version;
-                this.markDirty();
+                this.runChanged(proj.dirty);
                 return same;
             }
             if (!src.vspPath) {
@@ -1590,7 +1590,7 @@ Object.assign(VSPanelUI.prototype, {
                 t.view = made.version; // changed meanwhile: syncTakes makes that a [next]
             }
             t.drafts = t.drafts.filter(d => d.id != take);
-            this.markDirty();
+            this.runChanged(proj.dirty);
             await this.loadVersions();
             return proj === this.proj ? this.version(clipId, made.version) : null;
         }
@@ -1659,7 +1659,7 @@ Object.assign(VSPanelUI.prototype, {
 
     /** The run is over, v = its finished version or null when it was stopped or failed. A [next] written meanwhile moves into the fields. */
     async runEnded(run, v) {
-        let proj = this.proj, t = proj.takes?.[run.clip];
+        let proj = this.proj, t = proj.takes?.[run.clip], wasDirty = proj.dirty;
         this.finishLive(run, v);
         proj.run = null;
         if (t) {
@@ -1678,7 +1678,7 @@ Object.assign(VSPanelUI.prototype, {
         if (!v && proj.line?.length && !run.stopped) {
             this.dropLine(proj, 0);
         }
-        this.markDirty();
+        this.runChanged(wasDirty);
         this.render();
         this.startNext();
     },
