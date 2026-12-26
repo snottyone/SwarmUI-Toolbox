@@ -3587,6 +3587,15 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
             this.changeOutput(t.dataset.out, t.value);
             return;
         }
+        if (t.tagName == 'SELECT' && t.value == '\u0001') {
+            let own = prompt('Your own text:', '');
+            if (own === null) {
+                this.render(true);
+                return;
+            }
+            t.insertAdjacentHTML('beforeend', `<option>${this.esc(own)}</option>`);
+            t.value = own;
+        }
         if (t.dataset.spk) {
             let [id, key] = t.dataset.spk.split(':');
             this.setSpeaker(id, key, t.value);
@@ -3598,15 +3607,6 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
             return;
         }
         let f = this.proj.fields[clip.id];
-        if (t.tagName == 'SELECT' && t.value == '\u0001') {
-            let own = prompt('Your own text:', '');
-            if (own === null) {
-                this.render(true);
-                return;
-            }
-            t.insertAdjacentHTML('beforeend', `<option>${this.esc(own)}</option>`);
-            t.value = own;
-        }
         if (t.dataset.finaltext) {
             this.setClipBody(this.sel, t.value.trim());
             this.markDirty();

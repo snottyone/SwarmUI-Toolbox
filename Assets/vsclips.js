@@ -315,8 +315,18 @@ Object.assign(VSPanelUI.prototype, {
     // A clip keeps its own copy of the speakers its lines name (fields.speakers), so a kept version still shows the text it was made with
     // after a speaker was changed. ----------
 
+    /** S1 whispers: [German] "words" - the language is the speaker's own when none is given; it may also stand before the colon. */
     speechRe() {
-        return /\b(S\d+(?:\s*,\s*S\d+)*)\s+([^:"“”\n<>]{1,60}?)\s*:\s*["“]([^"“”\n]*)["”]/g;
+        return /\b(S\d+(?:\s*,\s*S\d+)*)\s+([^:"“”„\n<>\[\]]{1,60}?)\s*(?:\[([^\]\n]*)\]\s*)?:\s*(?:\[([^\]\n]*)\]\s*)?["“„]([^"“”„\n]*)["“”]/g;
+    },
+
+    /** The 11 languages H3's model page names as stable ("Additional languages are also supported to varying degrees"). */
+    LANGUAGES: ['Arabic', 'Chinese', 'English', 'French', 'German', 'Italian', 'Japanese', 'Korean', 'Portuguese', 'Russian', 'Spanish'],
+
+    /** "german" -> "German", as H3's guide writes it. */
+    languageName(text) {
+        text = (text || '').trim();
+        return this.LANGUAGES.find(l => l.toLowerCase() == text.toLowerCase()) || text;
     },
 
     /** The IDs that the short lines in a text name. */
@@ -367,7 +377,7 @@ Object.assign(VSPanelUI.prototype, {
             return text;
         }
         let said = new Set();
-        return text.replace(this.speechRe(), (all, ids, verb, words, offset) => {
+        return text.replace(this.speechRe(), (all, ids, verb, before1, before2, words, offset) => {
             let list = ids.split(',').map(s => s.trim()), who = list.map(id => speakers[id]);
             if (who.some(s => !s)) {
                 return all;
@@ -378,7 +388,7 @@ Object.assign(VSPanelUI.prototype, {
             if (!before.trim() || /[.!?]["”']?\s+$/.test(before) || /\n\s*$/.test(before)) {
                 name = name[0].toUpperCase() + name.slice(1);
             }
-            let line = `<d>[${who[0].language || 'English'}] ${words.trim()}</d>`, id = `(${list.join(',')})`;
+            let line = `<d>[${this.languageName(before2) || this.languageName(before1) || who[0].language || 'English'}] ${words.trim()}</d>`, id = `(${list.join(',')})`;
             if (verb.trim().toLowerCase() == 'voiceover') {
                 return `${name} ${id} says in an off-screen voiceover: ${line} while ${this.speakerName(who, [])}'s lips remain completely closed.`;
             }
@@ -391,11 +401,11 @@ Object.assign(VSPanelUI.prototype, {
         if (!text || !speakers || !text.includes('<d>')) {
             return text;
         }
-        let re = /\((S\d+(?:,S\d+)*)\) ([^:<>\n]{1,80}?): <d>\[([^\]\n]*)\] ([^<\n]*)<\/d>/g, out = '', last = 0, m;
+        let re = /\((S\d+(?:,S\d+)*)\) ([^:<>\n]{1,80}?): <d>\[([^\]\n]*)\] ((?:[^<\n]|<(?:scenetrans|cutoff)>)*)<\/d>/g, out = '', last = 0, m;
         while ((m = re.exec(text)) !== null) {
             let list = m[1].split(','), who = list.map(id => speakers[id]);
             let head = text.slice(last, m.index), end = re.lastIndex;
-            if (who.some(s => !s) || (who[0].language || 'English') != m[3]) {
+            if (who.some(s => !s)) {
                 continue;
             }
             // the name before the ID: with or without the voice, with a small or a capital first letter
@@ -416,7 +426,7 @@ Object.assign(VSPanelUI.prototype, {
                 verb = 'voiceover';
                 end += tail.length;
             }
-            out += head.slice(0, head.length - name.length) + `${m[1]} ${verb}: "${m[4]}"`;
+            out += head.slice(0, head.length - name.length) + `${m[1]} ${verb}: ${(who[0].language || 'English') == m[3] ? '' : `[${m[3]}] `}"${m[4]}"`;
             last = end;
             re.lastIndex = end;
         }
@@ -442,10 +452,17 @@ Object.assign(VSPanelUI.prototype, {
     /** Under Action, always in sight (owner 2026-12-26: "the syntax for dialogue is nowhere to be seen"). */
     sayLineHtml() {
         return `<div class="vsp-sayrow"><button class="vsp-btn small" data-act="sayline" title="Writes a spoken line into Action where the cursor is, else at its end">+ Line</button>`
-            + `<span class="vsp-hint">Speech: S1 whispers: "words" · off screen: S1 voiceover: "words" · together: S1,S2 shout: "words"</span></div>`;
+            + `<div class="vsp-hint vsp-say">`
+            + `<b>One speaks</b><code>S1 whispers: [German] "Ich steige hier aus."</code>`
+            + `<b>Off screen</b><code>S1 voiceover: [English] "I still remember that road."</code>`
+            + `<b>Together</b><code>S1,S2 shout: [English] "Wait for us!"</code>`
+            + `<b>Singing</b><code>S1 sings: [Italian] "..."</code>`
+            + `<b>Cut off by the end</b><code>S1 says: [English] "I never told you &lt;cutoff&gt;"</code>`
+            + `<b>[Language]</b><span>${this.LANGUAGES.join(', ')}. Others work less surely. Without [ ] it is the speaker's own language.</span>`
+            + `<b>Accent</b><span>not in [ ]: it belongs to the speaker's voice, in Speakers below, e.g. low, French-accented</span></div></div>`;
     },
 
-    /** Puts S1 says: "" into Action, the cursor between the quotes. Without a speaker in the project S1 is added and the list opened. */
+    /** Puts S1 says: [English] "" into Action (the speaker's language), the cursor between the quotes. Without a speaker in the project S1 is added and the list opened. */
     insertLine() {
         let find = () => this.root.querySelector('textarea[data-box$=":action"]');
         let box = find();
@@ -463,7 +480,7 @@ Object.assign(VSPanelUI.prototype, {
             this.saveJson('vsp_folds', this.folds);
         }
         let before = box.value.slice(0, at), after = box.value.slice(at);
-        let line = `${before && !/\s$/.test(before) ? ' ' : ''}${this.proj.speakers[0].id} says: "`;
+        let who = this.proj.speakers[0], line = `${before && !/\s$/.test(before) ? ' ' : ''}${who.id} says: [${who.language || 'English'}] "`;
         box.focus();
         box.value = `${before}${line}"${after && !/^\s/.test(after) ? ' ' : ''}${after}`;
         box.setSelectionRange(at + line.length, at + line.length);
@@ -510,10 +527,10 @@ Object.assign(VSPanelUI.prototype, {
         let rows = list.map(s => `<div class="vsp-spk"><b>${s.id}</b>`
             + `<input type="text" data-spk="${s.id}:who" value="${this.esc(s.who)}" placeholder="who: the young woman" title="Who speaks, as H3 is to name them">`
             + `<input type="text" data-spk="${s.id}:voice" value="${this.esc(s.voice)}" placeholder="voice: quiet, breathy" title="The voice in words (pitch, timbre, speed, accent). Written as: with a ... voice">`
-            + `<input type="text" data-spk="${s.id}:language" value="${this.esc(s.language)}" placeholder="English" title="The language of the lines">`
+            + `<select data-spk="${s.id}:language" title="The speaker's language. A line in another one says so itself: S1 says: [German] &quot;...&quot;">${this.opts([...this.LANGUAGES, { v: '\u0001', l: 'type own…' }], s.language || 'English')}</select>`
             + `<span class="vsp-x" data-delspk="${s.id}" title="Delete speaker">✕</span></div>`).join('');
         let inner = rows + `<button class="vsp-btn small" data-act="addspeaker" style="margin-top:4px">+ Add speaker</button>`
-            + `<div class="vsp-hint" style="margin-top:6px">A line is typed in Action, where it happens: S1 whispers: "the words". Any word before the colon works (says, shouts, moans); S1 voiceover: "..." is a voice from off screen, S1,S2 shout: "..." is both together.</div>`;
+            + `<div class="vsp-hint" style="margin-top:6px">A line is typed in Action, where it happens: S1 whispers: [German] "the words". Without [ ] it is in the speaker's language. Any word before the colon works (says, shouts, moans); S1 voiceover: "..." is a voice from off screen, S1,S2 shout: "..." is both together.</div>`;
         return this.fold('speakers', `Speakers · ${list.length} (project)`, list.map(s => `${s.id} ${s.who}`).join(', '), inner, false);
     },
 
