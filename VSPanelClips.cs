@@ -37,6 +37,7 @@ public static class VSPanelClips
         API.RegisterAPICall(VSPanelClipDelete, true, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelClipFrame, true, Toolbox.PermUse);
         API.RegisterAPICall(VSPanelClipEnd, true, Toolbox.PermUse);
+        API.RegisterAPICall(VSPanelFilmSearch, false, Toolbox.PermUse);
     }
 
     /// <summary>The file name of a version's last frame. It carries clip and version: a clip names its pictures by file name alone.</summary>
@@ -113,6 +114,87 @@ public static class VSPanelClips
         catch (Exception ex)
         {
             return VSPanel.Error($"could not write {path}: {ex.Message}");
+        }
+    }
+
+    /// <summary>The panel's first day (2026-12-23): no film of the panel can be in a day folder before it.</summary>
+    public static readonly DateTime FirstDay = new(2026, 12, 23);
+
+    /// <summary>A day folder of Swarm's output, by its name.</summary>
+    public static readonly Regex DayFolder = new("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", RegexOptions.Compiled);
+
+    /// <summary>API route: the films in Swarm's output that the panel made, from the day of this film's first kept clip on (owner 2026-12-26:
+    /// "NO way to reconstruct for saved projects?", "a bog standard FILE search gives you the seeds from the jsons", "it makes no sense to
+    /// search any day before 'the panel does clips and saves'"). A plain file search and nothing of Swarm's: Swarm's own listing was slow,
+    /// wrote its database files into every folder it looked at and changed the folders' dates. Only folder names are listed, only the
+    /// .swarm.json files in day folders from that day on are read, nothing is written.</summary>
+    [API.APIDescription("Finds the panel's films in the output folder by their info files. Reads only, writes nothing.", "\"films\": [{ \"src\": \"...\", \"metadata\": \"...\", \"time\": 0 }], \"from\": \"2026-12-23\"")]
+    public static async Task<JObject> VSPanelFilmSearch(Session session,
+        [API.APIParameter("The film's own name.")] string film)
+    {
+        if (!Name.IsMatch(film ?? ""))
+        {
+            return VSPanel.Error("not a film name.");
+        }
+        try
+        {
+            string kept = Path.Combine(Root, film);
+            DateTime first = DateTime.MaxValue;
+            if (Directory.Exists(kept))
+            {
+                foreach (string clip in Directory.EnumerateFiles(kept, "clip.mp4", SearchOption.AllDirectories))
+                {
+                    DateTime made = File.GetLastWriteTime(clip);
+                    if (made < first)
+                    {
+                        first = made;
+                    }
+                }
+            }
+            JArray films = [];
+            if (first == DateTime.MaxValue)
+            {
+                return new JObject() { ["films"] = films, ["from"] = "" }; // no finished clip: no film can be made of this project
+            }
+            string from = (first.Date < FirstDay ? FirstDay : first.Date).ToString("yyyy-MM-dd");
+            string root = Path.GetFullPath(Utilities.CombinePathWithAbsolute(Environment.CurrentDirectory, session.User.OutputDirectory));
+            if (!Directory.Exists(root))
+            {
+                return VSPanel.Error($"Swarm's output folder {root} was not found.");
+            }
+            foreach (string day in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories))
+            {
+                string name = Path.GetFileName(day);
+                if (!DayFolder.IsMatch(name) || string.CompareOrdinal(name, from) < 0)
+                {
+                    continue;
+                }
+                foreach (string info in Directory.EnumerateFiles(day, "*.swarm.json"))
+                {
+                    string text = await File.ReadAllTextAsync(info);
+                    if (!text.Contains("\"film_clips\"") || text.Contains("\"movie_clip\""))
+                    {
+                        continue;
+                    }
+                    string stem = info[..^".swarm.json".Length];
+                    string video = new[] { ".mp4", ".webm", ".mov" }.Select(ext => stem + ext).FirstOrDefault(p => File.Exists(p));
+                    if (video is null)
+                    {
+                        continue;
+                    }
+                    films.Add(new JObject()
+                    {
+                        ["src"] = Path.GetRelativePath(root, video).Replace('\\', '/'),
+                        ["metadata"] = text,
+                        ["time"] = new DateTimeOffset(File.GetLastWriteTime(video)).ToUnixTimeMilliseconds()
+                    });
+                }
+            }
+            return new JObject() { ["films"] = films, ["from"] = from };
+        }
+        catch (Exception ex)
+        {
+            return VSPanel.Error($"the films could not be looked for: {ex.Message}");
         }
     }
 

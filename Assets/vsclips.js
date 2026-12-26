@@ -74,6 +74,10 @@ Object.assign(VSPanelUI.prototype, {
             this.versionsBad = bad.join('\n');
             this.fail(`MoviePanel: kept clips that cannot be used:\n${this.versionsBad}`);
         }
+        if (!this.proj.filmsLooked) {
+            this.proj.filmsLooked = true;
+            this.findFilms();
+        }
         return news;
     },
 
@@ -1060,7 +1064,7 @@ Object.assign(VSPanelUI.prototype, {
 
     filmTime(ms) {
         let d = new Date(ms), two = n => `${n}`.padStart(2, '0');
-        return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+        return ms ? `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}` : 'date unknown';
     },
 
     filmsHtml() {
@@ -1105,6 +1109,69 @@ Object.assign(VSPanelUI.prototype, {
                 star.classList.toggle('on', on);
             });
         });
+    },
+
+    /** The films of this project that were made before the panel kept a list (owner 2026-12-26: "NO way to reconstruct for saved projects?",
+     * "By itself on open", "a bog standard FILE search gives you the seeds from the jsons"). A film's info file says, per clip, the seed it
+     * was made with (or the finished video it took) and the prompt; the project's kept versions say the same. A film whose clips are ALL
+     * versions of this project is one of its films. Looked for once when a project's versions are first there, by our own call on Swarm's
+     * PC: it reads the info files of the day folders from the project's first clip on and writes nothing (never Swarm's own listing: slow,
+     * and it changed the dates of the folders it looked at). Nothing is written here either: the found films are in the list, and in the
+     * project's file at its next save. */
+    async findFilms() {
+        let proj = this.proj, film = proj.film;
+        if (!film || this.versionsFilm != film) {
+            return;
+        }
+        try {
+            let list = await this.request('VSPanelFilmSearch', { film });
+            if (proj !== this.proj || this.versionsFilm != film) {
+                return;
+            }
+            let all = Object.entries(this.versions || {}).flatMap(([key, vs]) => vs.filter(v => v.done && v.info?.made).map(v => ({ key, v })));
+            let order = this.filmClips(this.readDoc()).map(c => this.takesOf(c.id).key);
+            let plain = src => `${src}`.replace(/^Starred\//, ''), have = new Set((proj.films || []).map(f => plain(getImageFullSrc(f.src) || '')));
+            let found = [];
+            for (let file of list.films || []) {
+                if (have.has(plain(file.src))) {
+                    continue;
+                }
+                let data;
+                try {
+                    data = JSON.parse(file.metadata);
+                }
+                catch (e) {
+                    continue; // an info file that cannot be read: not one of the panel's films
+                }
+                let lines = data.sui_extra_data?.film_clips, prompt = `${data.sui_image_params?.prompt || ''}`;
+                if (!Array.isArray(lines) || !lines.length) {
+                    continue;
+                }
+                let frames = 0, clips = lines.map((line, k) => {
+                    // "Clip 2: continue 39 frames, 243 frames, ...": the clip's own frames, less the ones it shares with the clip before
+                    frames += parseInt(`${line}`.replace(/^Clip \d+[^,]*, /, '').match(/(\d+) frames/)?.[1] || 0) - parseInt(`${line}`.match(/^Clip \d+: \S+ (\d+) frames/)?.[1] || 0);
+                    let seed = `${line}`.match(/, seed (-?\d+)/)?.[1], video = `${line}`.match(/, finished video (.*?), \d+ frames/)?.[1];
+                    let fits = all.filter(({ v }) => video !== undefined ? v.info.video && v.info.made.video == video : !v.info.video && `${v.info.made.seed}` == seed);
+                    // the same seed twice: the one whose prompt is in the film, then the clip at this place in the film, then the newest
+                    let score = x => (x.v.info.made.text && prompt.includes(x.v.info.made.text) ? 4 : 0) + (order[k] == x.key ? 2 : 0);
+                    fits.sort((a, b) => score(b) - score(a) || (a.v.version < b.v.version ? 1 : -1));
+                    return fits[0] && { key: fits[0].key, version: fits[0].v.version };
+                });
+                if (clips.some(c => !c)) {
+                    continue; // a film of another project, or of versions that are gone
+                }
+                have.add(plain(file.src));
+                found.push({ id: this.newKey('m'), src: `${getImageOutPrefix()}/${plain(file.src)}`, metadata: file.metadata, clips, label: '', time: file.time || 0, length: frames ? `${this.tenth(frames / VSWorkflow.FPS)} s` : '' });
+            }
+            if (found.length) {
+                proj.films = (proj.films || []).concat(found).sort((a, b) => (a.time || 0) - (b.time || 0));
+                this.saveProj();
+                this.render(true);
+            }
+        }
+        catch (e) {
+            this.fail(`MoviePanel: earlier films of this project could not be looked for: ${e.message}`);
+        }
     },
 
     /** A film's address as it is now: where it was saved, or in Starred if Swarm's star took it there. */
