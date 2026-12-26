@@ -3638,7 +3638,7 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         if (t.dataset.nosound) {
             this.proj.noSound = t.checked; // kept in the project's file
             this.big?.el.querySelectorAll('video').forEach(v => v.muted = t.checked);
-            Object.values(this.finished || {}).forEach(box => box.el.querySelectorAll('video').forEach(v => v.muted = t.checked));
+            this.shown?.el.querySelectorAll('video').forEach(v => v.muted = t.checked);
             this.markDirty();
             return;
         }
