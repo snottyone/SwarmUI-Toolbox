@@ -920,6 +920,7 @@ Object.assign(VSPanelUI.prototype, {
     /** Make film has finished (owner 2026-12-25: "the panel does not display the finished movie, instead it shoves me into swarm"): a button
      * "Finished film" comes up beside Make film. Nothing opens by itself: the film may be done minutes later, in the middle of typing. */
     filmDone(src, metadata) {
+        this.listFilm(this.filmRun, src, metadata);
         this.filmRun = null;
         this.doneFilm = { proj: this.proj, src, metadata };
         this.render(true);
@@ -1009,19 +1010,189 @@ Object.assign(VSPanelUI.prototype, {
         if (!done) {
             return;
         }
-        let m = done.src.match(/^(.*?View\/[^\/]+\/)(.*)$/), there = async url => (await fetch(url, { method: 'HEAD' })).ok;
         try {
-            if (!await there(done.src)) {
-                throw new Error(`${decodeURIComponent(done.src)} is not there any more`);
-            }
+            // Swarm answers HEAD with 405: asked that way, every finished film was reported as gone
+            let star = this.starredUrl(done.src), src = await this.filmSrc(done);
             let meta = JSON.parse(done.metadata || '{}');
-            meta.is_starred = !!m && await there(`${m[1]}Starred/${m[2]}`);
+            meta.is_starred = !!star && await this.fileThere(star);
             this.closeBig();
-            imageFullView.showImage(done.src, JSON.stringify(meta));
+            imageFullView.showImage(src, JSON.stringify(meta));
         }
         catch (e) {
             this.fail(`MoviePanel: the finished film could not be shown: ${e.message}`);
         }
+    },
+
+    // ---------- the films of the project, column 4 (owner 2026-12-26: "column 3 has open space to the right of it, and the only thing needed is
+    // well-organized access to finished movies and/or the clips for them. identified by labels. starrable there or when opened at real size in
+    // a lightbox"; in the order of the left column, oldest on top; a film is a card, clips are only inside an opened card and have no star) ----------
+
+    /** Is the file at this address there? Swarm refuses HEAD (405), so it is asked for and dropped as soon as it answers. */
+    async fileThere(url) {
+        let stop = new AbortController();
+        try {
+            return (await fetch(url, { signal: stop.signal })).ok;
+        }
+        catch (e) {
+            return false;
+        }
+        finally {
+            stop.abort();
+        }
+    },
+
+    /** Where Swarm's star keeps a film: the same path under Starred. */
+    starredUrl(src) {
+        let m = `${src}`.match(/^(.*?View\/[^\/]+\/)(.*)$/);
+        return m && !m[2].startsWith('Starred/') ? `${m[1]}Starred/${m[2]}` : null;
+    },
+
+    /** Is the film starred = is its file in Starred. Asked once, again after its star was clicked or it was opened in Swarm's view. */
+    filmStarred(film) {
+        this.stars = this.stars || {};
+        let url = this.starredUrl(film.src);
+        return this.stars[film.id] ??= url ? this.fileThere(url) : Promise.resolve(false);
+    },
+
+    filmVersion(c) {
+        return this.versionsFilm == this.proj.film ? (this.versions?.[c.key] || []).find(v => v.version == c.version && v.done && v.info) : null;
+    },
+
+    filmTime(ms) {
+        let d = new Date(ms), two = n => `${n}`.padStart(2, '0');
+        return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+    },
+
+    filmsHtml() {
+        let films = this.proj.films || [];
+        if (!films.length) {
+            return '<div class="vsp-hint">No film yet. A film made with Make film is listed here.</div>';
+        }
+        return films.map(f => {
+            let open = !!this.folds[`film_${f.id}`], n = f.clips?.length || 0;
+            let tiles = open ? `<div class="vsp-ftiles">${(f.clips || []).map((c, i) => `<div class="vsp-ftile" data-filmclip="${f.id}/${i}" title="Clip ${i + 1}, ${this.shortName(c.version)}, as it is in this film. Click to play it"><img data-ftile="${f.id}/${i}" alt="" draggable="false"><small>Clip ${i + 1} · ${this.shortName(c.version)}</small></div>`).join('')}</div>` : '';
+            return `<div class="vsp-filmcard" data-film="${f.id}"><div class="fc"><span class="arrow" data-filmopen="${f.id}" title="${open ? 'Hides' : 'Shows'} the clips this film was made from">${open ? '▾' : '▸'}</span>`
+                + `<img data-filmstill="${f.id}" alt="" draggable="false" title="Opens the film at its real size"><div class="ft"><input type="text" data-filmlabel="${f.id}" value="${this.esc(f.label || '')}" placeholder="label…" spellcheck="false">`
+                + `<small>Film · ${this.filmTime(f.time)}${f.length ? ` · ${this.esc(f.length)}` : ''}${n ? ` · ${n == 1 ? 'Clip 1' : `Clips 1–${n}`}` : ''}</small></div>`
+                + `<span class="vsp-fstar" data-filmstar="${f.id}" title="Star, as Swarm's own: the film is kept in its Starred folder">☆</span></div>${tiles}</div>`;
+        }).join('');
+    },
+
+    /** The pictures and stars of the film cards, after a redraw. */
+    wireFilms(root) {
+        let films = this.proj.films || [], film = id => films.find(f => f.id == id);
+        let end = (img, c) => {
+            let v = c && this.filmVersion(c);
+            if (v) {
+                this.endPicture(null, v, c.key).then(src => img.src = src, e => img.alt = e.message);
+            }
+            else {
+                img.alt = c ? 'gone' : '';
+            }
+        };
+        root.querySelectorAll('img[data-filmstill]').forEach(img => {
+            let f = film(img.dataset.filmstill);
+            end(img, f?.clips?.[f.clips.length - 1]); // the film's last picture
+        });
+        root.querySelectorAll('img[data-ftile]').forEach(img => {
+            let [id, i] = img.dataset.ftile.split('/');
+            end(img, film(id)?.clips?.[parseInt(i)]);
+        });
+        root.querySelectorAll('[data-filmstar]').forEach(star => {
+            let f = film(star.dataset.filmstar);
+            f && this.filmStarred(f).then(on => {
+                star.textContent = on ? '★' : '☆';
+                star.classList.toggle('on', on);
+            });
+        });
+    },
+
+    /** A film's address as it is now: where it was saved, or in Starred if Swarm's star took it there. */
+    async filmSrc(f) {
+        let star = this.starredUrl(f.src);
+        if (await this.fileThere(f.src)) {
+            return f.src;
+        }
+        if (star && await this.fileThere(star)) {
+            return star;
+        }
+        throw new Error(`${decodeURIComponent(f.src)} is not there any more`);
+    },
+
+    /** A film at its real size: Swarm's own full view over the panel, with Swarm's buttons under it, its Star among them. */
+    async showFilm(id) {
+        let f = (this.proj.films || []).find(x => x.id == id);
+        if (!f) {
+            return;
+        }
+        try {
+            let src = await this.filmSrc(f), meta = JSON.parse(f.metadata || '{}');
+            delete this.stars?.[f.id];
+            meta.is_starred = await this.filmStarred(f);
+            this.closeBig();
+            imageFullView.showImage(src, JSON.stringify(meta));
+            // the star may be clicked in that view: the card asks again when the view is closed
+            let look = setInterval(() => {
+                if (!imageFullView.isOpen()) {
+                    clearInterval(look);
+                    delete this.stars?.[f.id];
+                    this.render(true);
+                }
+            }, 500);
+        }
+        catch (e) {
+            this.fail(`MoviePanel: the film could not be shown: ${e.message}`);
+        }
+    },
+
+    /** The star on a film's card: Swarm's own star call for that file. */
+    async starFilm(id) {
+        let f = (this.proj.films || []).find(x => x.id == id);
+        if (!f) {
+            return;
+        }
+        try {
+            let d = await this.request('ToggleImageStarred', { path: getImageFullSrc(await this.filmSrc(f)) });
+            (this.stars ??= {})[f.id] = Promise.resolve(!!d.new_state);
+            this.render(true);
+        }
+        catch (e) {
+            this.fail(`MoviePanel: the film's star was not changed: ${e.message}`);
+        }
+    },
+
+    /** A clip tile in an opened film: plays that version large. */
+    playFilmClip(id, i) {
+        let c = (this.proj.films || []).find(x => x.id == id)?.clips?.[i], v = c && this.filmVersion(c);
+        let at = c ? this.readDoc().clips.findIndex(clip => this.takesOf(clip.id).key == c.key) : -1;
+        if (!v || at < 0) {
+            this.fail(`MoviePanel: ${c ? this.shortName(c.version) : 'that version'} of that clip is not there any more.`);
+            return;
+        }
+        this.playVersion(at, v);
+    },
+
+    /** The label typed on a film's card. A saved project stays saved: the label is written into its file. */
+    labelFilm(id, text) {
+        let f = (this.proj.films || []).find(x => x.id == id), was = this.proj.dirty;
+        if (f) {
+            f.label = text;
+            this.runChanged(was);
+        }
+    },
+
+    /** Make film has finished: the film joins the project's films, with the versions it was made from. */
+    listFilm(run, src, metadata) {
+        if (!`${metadata || ''}`.includes('"movie_film"')) {
+            return;
+        }
+        if (run && run.proj !== this.proj) {
+            this.fail(`MoviePanel: a film was finished for the project that was open before; it is in Swarm's output and not in this project's list.`);
+            return;
+        }
+        let proj = this.proj, was = proj.dirty, record = run?.record || {};
+        (proj.films ??= []).push({ id: this.newKey('m'), time: Date.now(), src, metadata: `${metadata || ''}`, clips: record.clips || [], length: record.length || '', label: '' });
+        this.runChanged(was);
     },
 
     liveBox() {
@@ -1755,6 +1926,8 @@ Object.assign(VSPanelUI.prototype, {
         let { width, height } = kept[0].info, shift = kept.find(v => !v.info.video)?.info.shift;
         this.toSwarm(VSWorkflow.keptFilm({ clips, folders: kept.map(v => v.folder), files, sound: !this.proj.noSound }), clips, { width, height, shift, files, keep: true });
         this.filmStarted();
+        // what this film is made from, for its card in the list of films
+        this.filmRun.record = { clips: list.map((clip, i) => ({ key: this.takesOf(clip.id).key, version: kept[i].version })), length: this.outputSeconds(doc).replace(' output', '') };
         return true;
     },
 
@@ -2158,14 +2331,15 @@ Object.assign(VSPanelUI.prototype, {
     /** The end picture of a finished version for its clip's card, small. Read out of clip.mp4 once (the whole clip has to come over for that),
      * then kept as end.jpg beside the clip, so that every later look reads only that file. One at a time: seven clips at once would be seven
      * whole films in the page. */
-    endPicture(clipId, v) {
+    endPicture(clipId, v, key = null) {
         this.ends = this.ends || {};
         if (!this.ends[v.folder]) {
             if (v.end) {
                 this.ends[v.folder] = this.image(`${v.folder}\\end.jpg`);
             }
             else {
-                let film = this.proj.film, key = this.takesOf(clipId).key;
+                let film = this.proj.film;
+                key ??= this.takesOf(clipId).key;
                 let read = async () => {
                     let img = new Image(), full = await this.lastFrame(v);
                     await new Promise((ok, no) => {

@@ -112,7 +112,7 @@ class VSPanelUI {
     }
 
     freshProject() {
-        return { name: '', note: '', pictures: [], project_fields: {}, speakers: [], fields: {}, media: {}, starts: {}, seeds: {}, enabled: {}, approved: {}, dirty: false };
+        return { name: '', note: '', pictures: [], project_fields: {}, speakers: [], films: [], fields: {}, media: {}, starts: {}, seeds: {}, enabled: {}, approved: {}, dirty: false };
     }
 
     saveProj() {
@@ -1314,6 +1314,7 @@ class VSPanelUI {
             pictures: pics,
             project_fields: this.proj.project_fields,
             speakers: this.proj.speakers || [],
+            films: this.proj.films || [], // the films made with Make film: where each is, when, its label, the versions it was made from
             selected: this.sel,
             film: this.proj.film || '',
             run: this.proj.run || null,
@@ -1876,6 +1877,7 @@ class VSPanelUI {
                     proj.approved[clip.id] = file.approved[i];
                 }
             });
+            proj.films = Array.isArray(file.films) ? file.films : [];
             if (file.run && proj.takes) {
                 let clip = doc.clips.find(c => proj.takes[c.id]?.key == file.run.key);
                 proj.run = clip ? Object.assign({}, file.run, { clip: clip.id }) : null; // was running when it was saved: watchRun looks how it ended
@@ -3128,6 +3130,7 @@ class VSPanelUI {
             + `<div class="vsp-grip" data-grip="right"></div><div class="vsp-col vsp-col4">`
             + `<h3 class="vsp-colhead">Project pictures</h3><div class="vsp-pics">${this.picsHtml()}</div>`
             + `<button class="vsp-btn small" data-act="picbox" style="margin-top:6px" title="Pick pictures from the Pic box">Pic box…</button> <button class="vsp-btn small" data-act="addpics" style="margin-top:6px" title="Add pictures by their paths">Add…</button><div class="vsp-paste"><textarea rows="3" placeholder="Picture paths, one per line"></textarea><button class="vsp-btn small" data-act="addpaths">Add these</button></div>`
+            + `<h3 class="vsp-colhead" style="margin-top:18px">Films</h3>${this.filmsHtml()}`
             + `</div></div></div>`;
         if (this.big && this.big.proj !== this.proj) {
             this.closeBig(); // another project was opened
@@ -3221,6 +3224,7 @@ class VSPanelUI {
                 this.endPicture(id, v).then(src => img.src = src, e => img.alt = e.message);
             }
         });
+        this.wireFilms(root);
         // the chosen part of a start picture: the whole picture behind an opening of the part's shape
         root.querySelectorAll('[data-part]').forEach(img => img.addEventListener('load', () => {
             let [x, y, w, h] = img.dataset.part.split(' ').map(Number);
@@ -3387,6 +3391,25 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
         }
         if (t.closest('[data-close]')) {
             this.close();
+            return;
+        }
+        if (t.dataset.filmopen) {
+            this.folds[`film_${t.dataset.filmopen}`] = !this.folds[`film_${t.dataset.filmopen}`];
+            this.saveJson('vsp_folds', this.folds);
+            this.render(true);
+            return;
+        }
+        if (t.dataset.filmstill) {
+            this.showFilm(t.dataset.filmstill);
+            return;
+        }
+        if (t.dataset.filmstar) {
+            this.starFilm(t.dataset.filmstar);
+            return;
+        }
+        if (t.closest('[data-filmclip]')) {
+            let [id, i] = t.closest('[data-filmclip]').dataset.filmclip.split('/');
+            this.playFilmClip(id, parseInt(i));
             return;
         }
         let hit = (name, fn) => {
@@ -3683,6 +3706,10 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
 
     onChange(e) {
         let t = e.target;
+        if (t.dataset.filmlabel) {
+            this.labelFilm(t.dataset.filmlabel, t.value);
+            return;
+        }
         if (t.dataset.nosound) {
             this.proj.noSound = t.checked; // kept in the project's file
             this.big?.el.querySelectorAll('video').forEach(v => v.muted = t.checked);
