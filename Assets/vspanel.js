@@ -49,6 +49,8 @@ class VSPanelUI {
         this.renderPending = false;
         this.proj = this.loadJson('vsp_project', null) || this.freshProject();
         this.proj.media = this.proj.media || {}; // file name -> full path of the project's video and sound files
+        this.sel = this.proj.sel || 0;
+        this.showSel = true;
         this.medias = {};
         this.folds = this.loadJson('vsp_folds', {});
         this.boxh = this.loadJson('vsp_boxh', {});
@@ -115,6 +117,23 @@ class VSPanelUI {
 
     saveProj() {
         this.saveJson('vsp_project', this.proj);
+    }
+
+    /** The selected clip belongs to the project (owner 2026-12-26: "project does not remember the active clip"). Choosing a clip is no change that
+     * has to be saved: this browser keeps the last one of every project file, and a Save writes it into the file for the other PC. */
+    keepSel() {
+        if (this.opening) {
+            return; // the clips on the page are already the other project's
+        }
+        if (this.proj.sel !== this.sel) {
+            this.proj.sel = this.sel;
+            this.saveProj();
+        }
+        let name = this.proj.name, all = name ? this.loadJson('vsp_sels', {}) : null;
+        if (all && all[name] !== this.sel) {
+            all[name] = this.sel;
+            this.saveJson('vsp_sels', all);
+        }
     }
 
     markDirty() {
@@ -1268,6 +1287,7 @@ class VSPanelUI {
             pictures: pics,
             project_fields: this.proj.project_fields,
             speakers: this.proj.speakers || [],
+            selected: this.sel,
             film: this.proj.film || '',
             run: this.proj.run || null,
             takes: doc.clips.map(c => this.proj.takes?.[c.id] || null),
@@ -1673,7 +1693,7 @@ class VSPanelUI {
     keepState() {
         let data, problems = this.saveProblems;
         try {
-            data = JSON.stringify(this.projectFile(), null, 1);
+            data = JSON.stringify({ ...this.projectFile(), selected: undefined }, null, 1); // another clip selected is not another state
         }
         catch (e) {
             this.fail(`MoviePanel: the state before this Make was not kept: ${e.message}`);
@@ -1775,6 +1795,7 @@ class VSPanelUI {
             return c;
         });
         let proj = { name, note: file.note || '', startPicture: file.start_picture !== false, perClip: file.per_clip === true, noSound: file.no_sound === true, pictures, project_fields: file.project_fields || {}, speakers: file.speakers || [], fields: {}, media: file.media || {}, film: file.film || '', takes: {}, starts: {}, seeds: {}, enabled: {}, approved: {}, run: null, line: [], dirty: false };
+        this.opening = true;
         try {
             if (file.videostages) {
                 let vs = file.videostages;
@@ -1846,7 +1867,9 @@ class VSPanelUI {
         catch (e) {
             problems.push(e.message);
         }
-        this.sel = 0;
+        this.opening = false;
+        this.sel = (earlier ? null : this.loadJson('vsp_sels', {})[name]) ?? file.selected ?? 0;
+        this.showSel = true;
         this.render();
         this.showVersions();
         if (problems.length) {
@@ -3043,6 +3066,7 @@ class VSPanelUI {
         this.keepBoxHeights();
         let scroll = [...this.root.querySelectorAll('.vsp-col')].map(c => c.scrollTop);
         this.sel = Math.max(0, Math.min(this.sel, doc.clips.length - 1));
+        this.keepSel();
         let clip = doc.clips[this.sel];
         let next = this.nextTemplate || (doc.clips.length ? 'next_clip' : 'first_clip');
         // clips joined by continue stand in one frame, always (owner 2026-12-25: "maybe put a border around them", "Always"): they are one
@@ -3078,6 +3102,10 @@ class VSPanelUI {
         this.wire();
         this.markFields(doc);
         this.root.querySelectorAll('.vsp-col').forEach((c, i) => c.scrollTop = scroll[i] || 0); // after wire(): the boxes have their heights now
+        if (this.showSel && this.root.classList.contains('show')) { // a project came up: its selected clip is to be seen in a long list
+            this.showSel = false;
+            this.root.querySelector(`[data-clip="${this.sel}"]`)?.scrollIntoView({ block: 'nearest' });
+        }
         // a question or picker that is open stays open: the redraw after a changed field wiped New's "Save the changes?" and New did nothing
         if (pop && pop.dataset.at == `${this.sel}/${doc.clips.length}`) {
             this.root.appendChild(pop);
