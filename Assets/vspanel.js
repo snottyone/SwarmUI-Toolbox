@@ -854,12 +854,29 @@ class VSPanelUI {
 
     /** Adds the pictures of the clip before to the selected clip, as VideoStages' "Copy from Clip 0" adds the missing ones. */
     copyPictures() {
-        this.editDoc(doc => {
-            let clip = doc.clips[this.sel];
-            let copies = this.missingPictures(doc.clips, this.sel).map((r, i) => Object.assign(JSON.parse(JSON.stringify(r)), { id: `clip_reference_vsp_${Date.now()}_${i}` }));
-            clip.references = (clip.references || []).concat(copies);
-        });
+        this.editDoc(doc => this.addPictures(doc, this.sel));
         this.render(true);
+    }
+
+    /** Clip 'index' gets every picture of the clip before that it does not have yet. */
+    addPictures(doc, index) {
+        let clip = doc.clips[index];
+        let copies = this.missingPictures(doc.clips, index).map((r, i) => Object.assign(JSON.parse(JSON.stringify(r)), { id: `clip_reference_vsp_${Date.now()}_${index}_${i}` }));
+        clip.references = (clip.references || []).concat(copies);
+    }
+
+    /** A clip that continues the one before starts with that clip's reference pictures (owner 2026-12-26: "is there any valid reason why continue
+     * does NOT carry over the ref pic" - two clips set to continue in the menu at left were made without one, and the hair drifted away from the
+     * reference). Only a clip that has no picture at all takes them: pictures chosen for a clip stay as they are. */
+    continuePictures(index) {
+        let clip = this.readDoc().clips[index];
+        if (clip && !this.clipHasPicture(clip)) {
+            this.editDoc(doc => this.addPictures(doc, index));
+        }
+    }
+
+    clipHasPicture(clip) {
+        return (clip.references || []).some(r => r.kind == 'image');
     }
 
     // ---------- clips ----------
@@ -966,7 +983,7 @@ class VSPanelUI {
         this.takePrompt(index);
     }
 
-    /** '+ Continue': a new clip that goes on from the last one, with everything of it - prompt, length, settings, LoRAs, picture - and the join set
+    /** '+ Continue': a new clip that goes on from the last one, with everything of it - prompt, length, settings, LoRAs, pictures - and the join set
      * to continue (as the Comfy timeline's "duplicate the last column and append it as the next segment"). */
     async addContinued() {
         try {
@@ -976,17 +993,13 @@ class VSPanelUI {
                 this.fail('MoviePanel: there is no clip to continue.');
                 return;
             }
-            let name = (before.references || []).find(r => r.kind == 'image')?.uploadedMedia?.fileName;
-            let path = name && this.proj.pictures.find(p => this.baseName(p) == name);
             let index = this.addOwnClip();
             this.minimaxModel(index);
             this.editDoc(d => {
                 d.clips[last].boundaryOut = 'continue';
                 d.clips[index].stages.forEach((stage, si) => before.stages[si] && Object.assign(stage, JSON.parse(JSON.stringify(before.stages[si])), { id: stage.id }));
             });
-            if (path) {
-                await this.setReference(index, path);
-            }
+            this.continuePictures(index); // every picture of the clip before, not only the first
             this.takePrompt(index);
             this.sel = index;
             this.markDirty();
@@ -3762,6 +3775,7 @@ el.innerHTML = `<div class="bv"><img alt="" draggable="false"></div>`;
             });
             if (t.value == 'continue') {
                 this.continuePrompt(parseInt(t.dataset.join) + 1);
+                this.continuePictures(parseInt(t.dataset.join) + 1);
             }
             this.render(true);
             return;

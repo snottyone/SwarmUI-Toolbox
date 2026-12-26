@@ -817,7 +817,8 @@ Object.assign(VSPanelUI.prototype, {
     /** The lower part of a clip's card in the left column. */
     cardVersion(clip, i, doc) {
         let v = this.picked(clip.id), video = VSWorkflow.isVideo(clip), done = (this.versionsOf(clip.id) || []).filter(x => x.done);
-        return `<div class="vsp-cardv">${v?.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="" draggable="false">` : ''}<div>${v ? `<div>${this.shortName(v.version)} · ${done.length} kept</div>` : ''}<div>${this.clipState(i, doc)}</div></div>${video || clip.skipped ? '' : this.enabledHtml(clip)}`
+        let nopic = !video && this.isContinued(i, doc) && !this.clipHasPicture(clip); // a continuing clip made without picture drifts away from the reference
+        return `<div class="vsp-cardv">${v?.still ? `<img data-pic="${this.esc(v.folder)}\\still.jpg" alt="" draggable="false">` : ''}<div>${v ? `<div>${this.shortName(v.version)} · ${done.length} kept</div>` : ''}<div>${this.clipState(i, doc)}</div>${nopic ? `<div class="vsp-amber" title="Clip ${i + 1} continues Clip ${i} and has no reference picture. 'Copy from Clip ${i}' under References adds the pictures of Clip ${i}">no reference picture</div>` : ''}</div>${video || clip.skipped ? '' : this.enabledHtml(clip)}`
             + `<button class="vsp-btn small" data-redo="${i}" title="${video ? 'Takes its source video as this clip' : v ? 'Makes one more version from what this clip\'s fields show' : 'Makes this clip'}">${video ? 'Use' : v ? 'Redo' : 'Make'}</button></div>`;
     },
 
